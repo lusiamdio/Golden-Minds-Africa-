@@ -199,7 +199,7 @@ This policy review advocates for localized algorithmic frameworks. Current mains
       doc.setTextColor(110, 110, 110);
       doc.text(`Fellowship Register ID: ${user?.id ? user.id.toUpperCase().slice(0, 12) : 'GMA-STUDENT'}`, 15, 66);
       doc.text(`Email Contact Key: ${user?.email || 'fellow@goldenmindsafrica.org'}`, 15, 72);
-      doc.text(`Academic Level Status: Level ${Math.floor((profile?.participationScore || 0) / 50) + 1} Fellow Athlete`, 15, 78);
+      doc.text(`Academic Level Status: Level ${Math.floor((profile?.participation_score || 0) / 50) + 1} Fellow Athlete`, 15, 78);
 
       // Horizontal separator line
       doc.setDrawColor(220, 220, 220);
@@ -525,6 +525,7 @@ export default function Portfolio() {
         <Route path="sections/debates" element={<PortfolioMain />} />
         <Route path="sections/research" element={<PortfolioMain />} />
         <Route path="sections/badges" element={<PortfolioMain />} />
+        <Route path="*" element={<PortfolioMain />} />
       </Routes>
     </div>
   );

@@ -126,7 +126,10 @@ export default function LegalPolicyModal({ isOpen, initialTab = 'privacy', onClo
               </div>
 
               <div className="pt-4 text-xs text-gray-400">
-                Contact Legal & Data Protection Bureau: <strong className="text-white">info@goldenmindsorganization.org</strong>
+                Contact Legal & Data Protection Bureau:{' '}
+                <a href="mailto:protocol@goldenmindsafrica.co.za" className="text-white font-semibold hover:text-[#D4AF37] transition-colors">protocol@goldenmindsafrica.co.za</a>
+                {' '}or{' '}
+                <a href="mailto:enquire@goldenmindsafrica.co.za" className="text-white font-semibold hover:text-[#D4AF37] transition-colors">enquire@goldenmindsafrica.co.za</a>
               </div>
             </div>
           ) : (

@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowRight, ChevronLeft, ChevronRight, Maximize2, X } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Maximize2, X, Pause, Play } from 'lucide-react';
 
-// Hero Gallery Images from assets
+// Authentic Golden Minds Africa summit photography from local assets
 import heroImg1 from '../assets/images/26409_4c7982bf9569c2f0ae587063ceff537b-2025_12_17, 03_07_14.jpg';
 import heroImg2 from '../assets/images/26410_14b23e8e48a3469615f3771d2aae2ad1-2025_12_17, 03_09_39.jpg';
 import heroImg3 from '../assets/images/26411_d1b25ea234650622601d13e0b09cc1e8-2025_12_17, 03_07_03.jpg';
@@ -18,263 +18,376 @@ const HERO_GALLERY = [
   {
     id: 1,
     image: heroImg1,
+    label: 'Assembly',
     title: 'Continental Youth Leadership Assembly',
-    caption: 'Delegates and fellows gathered for pan-African policy alignment and strategic youth dialogues.'
+    caption: 'Delegates and fellows convening for pan-African policy alignment and strategic dialogue.',
   },
   {
     id: 2,
     image: heroImg2,
-    title: 'Diplomatic Policy Roundtable & Masterclass',
-    caption: 'Executive governance sessions shaping regional trade corridors and institutional reform.'
+    label: 'Roundtable',
+    title: 'Diplomatic Policy Roundtable',
+    caption: 'Governance sessions shaping regional trade corridors and institutional reform.',
   },
   {
     id: 3,
     image: heroImg3,
-    title: 'Pan-African Chapter Envoys Convening',
-    caption: 'National and university envoys driving grassroots civic integration across African states.'
+    label: 'Envoys',
+    title: 'Pan-African Chapter Envoys',
+    caption: 'National and university envoys advancing civic integration across member states.',
   },
   {
     id: 4,
     image: heroImg4,
-    title: 'Future Forward Summit & Innovation Forum',
-    caption: 'Empowering emerging innovators, policymakers, and civic visionaries.'
+    label: 'Summit',
+    title: 'Future Forward Innovation Forum',
+    caption: 'Emerging innovators, policymakers, and civic leaders building continental solutions.',
   },
   {
     id: 5,
     image: heroImg5,
+    label: 'Corps',
     title: 'Golden Minds Africa Diplomatic Corps',
-    caption: 'United continental leadership driving youth empowerment across 54 African nations.'
+    caption: 'United continental leadership advancing youth participation across 54 nations.',
   },
   {
     id: 6,
     image: heroImg6,
-    title: 'Pan-African Academic & Fellowship Summit',
-    caption: 'Fostering academic excellence, policy research, and multilateral cooperation.'
-  }
+    label: 'Fellowship',
+    title: 'Academic & Fellowship Summit',
+    caption: 'Applied policy research, leadership training, and multilateral cooperation.',
+  },
 ];
+
+const HERO_METRICS = [
+  { value: '54', label: 'African Member States' },
+  { value: '05', label: 'Active National Chapters' },
+  { value: '2063', label: 'AU Agenda Alignment' },
+];
+
+const SLIDE_DURATION_MS = 5500;
 
 export default function DiplomaticHero({ onJoinClick }: DiplomaticHeroProps) {
   const [activeSlide, setActiveSlide] = useState(0);
-  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
-  // Auto advance gallery slide
-  useEffect(() => {
-    const slideTimer = setInterval(() => {
-      setActiveSlide((prev) => (prev + 1) % HERO_GALLERY.length);
-    }, 4500);
-    return () => clearInterval(slideTimer);
+  const goNext = useCallback(() => {
+    setActiveSlide((prev) => (prev + 1) % HERO_GALLERY.length);
   }, []);
 
+  const goPrev = useCallback(() => {
+    setActiveSlide((prev) => (prev - 1 + HERO_GALLERY.length) % HERO_GALLERY.length);
+  }, []);
+
+  useEffect(() => {
+    if (isPaused || lightboxOpen) return;
+    const timer = setInterval(goNext, SLIDE_DURATION_MS);
+    return () => clearInterval(timer);
+  }, [isPaused, lightboxOpen, goNext]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxOpen(false);
+      else if (e.key === 'ArrowRight') goNext();
+      else if (e.key === 'ArrowLeft') goPrev();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxOpen, goNext, goPrev]);
+
+  const currentSlide = HERO_GALLERY[activeSlide];
+  const slideIndexLabel = `${String(activeSlide + 1).padStart(2, '0')} / ${String(HERO_GALLERY.length).padStart(2, '0')}`;
+
   return (
-    <section className="relative min-h-screen flex flex-col justify-center pt-28 pb-20 px-6 md:px-12 lg:px-16 overflow-hidden bg-[#08080A]">
-      
-      {/* Background Dynamic Cinematic Crossfade */}
-      <div className="absolute inset-0 z-0 overflow-hidden">
-        {HERO_GALLERY.map((item, idx) => (
-          <motion.div
-            key={item.id}
-            initial={{ opacity: 0, scale: 1.05 }}
-            animate={{ 
-              opacity: activeSlide === idx ? 0.35 : 0,
-              scale: activeSlide === idx ? 1 : 1.05
-            }}
-            transition={{ duration: 1.2, ease: "easeInOut" }}
-            className="absolute inset-0"
-          >
-            <img
-              src={item.image}
-              alt={item.title}
-              className="w-full h-full object-cover object-center filter saturate-[0.85] brightness-[0.4]"
-            />
-          </motion.div>
-        ))}
-        {/* Dark Vignette & Gold Grid Overlays */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#08080A] via-[#08080A]/85 to-black/75" />
-        <div className="absolute inset-0 bg-[radial-gradient(#D4AF37_1px,transparent_1px)] [background-size:32px_32px] opacity-15 pointer-events-none" />
+    <section
+      className="relative bg-[#09090B] text-white overflow-hidden pt-28 sm:pt-32 lg:pt-36 pb-12 sm:pb-16 px-6 md:px-12 lg:px-16"
+      aria-label="Golden Minds Africa Introduction"
+    >
+      {/* Subtle ambient atmosphere — restrained opacity, no polka-dot clutter */}
+      <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
+        <img
+          src={currentSlide.image}
+          alt=""
+          className="w-full h-full object-cover object-center opacity-[0.07] scale-105 filter saturate-[0.5] blur-[2px] transition-opacity duration-700"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#09090B]/95 via-[#09090B]/88 to-[#09090B]" />
+        <div className="absolute -top-32 right-[12%] w-[560px] h-[560px] rounded-full bg-[#D4AF37]/[0.06] blur-[120px]" />
       </div>
 
-      <div className="w-full max-w-7xl mx-auto relative z-10 space-y-12">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          
-          {/* Left Hero Main Text */}
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8 }}
-            className="lg:col-span-7 space-y-6 text-center lg:text-left"
-          >
-            {/* Main Headline */}
-            <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-serif font-bold text-white leading-[1.1] tracking-tight">
-              Empowering Africa’s <br />
-              <span className="text-gold-gradient">Next Generation</span> of Leaders
+      <div className="w-full max-w-[1380px] mx-auto relative z-10">
+        {/* Primary asymmetric 12-column editorial split */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-stretch">
+          {/* Left column: Proposition & Primary Action */}
+          <div className="lg:col-span-6 flex flex-col justify-center text-left">
+            {/* Quiet unboxed kicker */}
+            <div className="flex items-center gap-3 text-xs font-medium tracking-wide text-zinc-400 mb-6">
+              <span className="inline-block w-8 h-px bg-[#D4AF37]" aria-hidden="true" />
+              <span>Pan-African Leadership Fellowship</span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <span className="text-zinc-300">Agenda 2063</span>
+            </div>
+
+            <h1
+              className="font-serif font-semibold text-white tracking-[-0.02em] leading-[1.06] [text-wrap:balance]"
+              style={{ fontSize: 'clamp(2.45rem, 4.4vw, 4.15rem)' }}
+            >
+              Shaping Africa’s{' '}
+              <span className="italic font-normal text-[#E2C267]">Next Generation</span>{' '}
+              of Diplomatic Leaders
             </h1>
 
-            {/* Subtitle */}
-            <p className="text-gray-300 text-base sm:text-lg md:text-xl font-sans max-w-3xl font-light leading-relaxed">
-              Building the future of Africa through Leadership, Innovation, Entrepreneurship, Governance Research, and Global Partnerships across all 54 African Member States.
+            <p className="mt-6 text-zinc-300 text-base sm:text-[17px] leading-[1.68] max-w-[54ch] font-normal">
+              A continental network advancing leadership, governance research, entrepreneurship, and multilateral partnerships across all 54 African Member States.
             </p>
 
-            {/* CTA Buttons */}
-            <div className="pt-4 flex flex-wrap items-center justify-center lg:justify-start gap-4">
+            {/* Primary & quiet secondary action */}
+            <div className="mt-9 flex flex-wrap items-center gap-4">
               <button
+                type="button"
                 onClick={onJoinClick}
-                className="px-8 py-4 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#B8860B] text-black font-bold text-sm uppercase tracking-wider shadow-2xl hover:scale-105 active:scale-95 transition-all flex items-center gap-2"
+                className="group inline-flex items-center gap-2.5 px-7 py-3.5 rounded-lg bg-[#D4AF37] hover:bg-[#E2C267] text-[#09090B] font-semibold text-sm tracking-tight transition-colors duration-200 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E2C267] focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B]"
               >
-                Join the Movement <ArrowRight className="w-4 h-4" />
+                <span>Join the Fellowship</span>
+                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
               </button>
 
               <a
                 href="#pillars"
-                className="px-8 py-4 rounded-full bg-white/5 hover:bg-white/10 text-white font-bold text-sm uppercase tracking-wider border border-white/20 hover:border-white/40 transition-all flex items-center gap-2"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-lg border border-white/15 hover:border-white/35 bg-white/[0.02] hover:bg-white/[0.06] text-zinc-100 font-medium text-sm transition-colors duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
               >
-                Explore Our Impact
+                <span>Explore Strategic Pillars</span>
               </a>
             </div>
 
-            {/* Key African Capitals Ticker */}
-            <div className="pt-8 flex flex-wrap items-center justify-center lg:justify-start gap-3 text-xs text-gray-400 font-medium">
-              <span className="text-[#D4AF37] font-semibold">Active Chapters:</span>
-              <span>South Africa</span> •
-              <span>Kenya</span> •
-              <span>Zambia</span> •
-              <span>Tanzania</span> •
+            {/* Active chapters inline metadata */}
+            <div className="mt-10 pt-6 border-t border-white/10 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-zinc-400">
+              <span className="text-[#D4AF37] font-medium">Active Chapters</span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <span>South Africa</span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <span>Kenya</span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <span>Zambia</span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <span>Tanzania</span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
               <span>Zimbabwe</span>
             </div>
-          </motion.div>
+          </div>
 
-          {/* Right Hero Column: Interactive Featured Image Frame */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.9, delay: 0.2 }}
-            className="lg:col-span-5 space-y-6"
+          {/* Right column: Full-bleed architectural summit showcase */}
+          <div
+            className="lg:col-span-6 flex flex-col justify-between gap-4"
+            onMouseEnter={() => setIsPaused(true)}
+            onMouseLeave={() => setIsPaused(false)}
           >
-            {/* Featured Hero Showcase Frame */}
-            <div className="glass-card-gold rounded-3xl p-4 sm:p-5 border border-white/15 shadow-2xl relative overflow-hidden group">
-              
-              <div className="relative aspect-[16/11] sm:aspect-[16/10] rounded-2xl overflow-hidden bg-black/80 border border-white/15">
-                <AnimatePresence mode="wait">
-                  <motion.img
-                    key={activeSlide}
-                    src={HERO_GALLERY[activeSlide].image}
-                    alt={HERO_GALLERY[activeSlide].title}
-                    initial={{ opacity: 0, scale: 1.08 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.98 }}
-                    transition={{ duration: 0.6 }}
-                    className="w-full h-full object-cover"
-                  />
-                </AnimatePresence>
+            <div className="relative flex-1 min-h-[320px] sm:min-h-[400px] lg:min-h-[460px] rounded-2xl overflow-hidden border border-white/10 bg-zinc-950">
+              <AnimatePresence mode="sync" initial={false}>
+                <motion.img
+                  key={currentSlide.id}
+                  src={currentSlide.image}
+                  alt={currentSlide.title}
+                  initial={{ opacity: 0, scale: 1.03 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                  className="absolute inset-0 w-full h-full object-cover object-center"
+                />
+              </AnimatePresence>
 
-                {/* Dark Gradient Overlay for Caption */}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent pointer-events-none" />
+              {/* Measured bottom contrast scrim */}
+              <div
+                className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/15 pointer-events-none"
+                aria-hidden="true"
+              />
 
-                {/* Top Action Controls */}
-                <div className="absolute top-3 right-3 flex items-center justify-end pointer-events-none">
+              {/* Caption & inline gallery controls along bottom edge */}
+              <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6 flex items-end justify-between gap-4">
+                <div className="min-w-0 max-w-md">
+                  <p className="text-[11px] font-mono tabular-nums text-[#E2C267] mb-1">
+                    {slideIndexLabel}
+                    <span className="text-zinc-500 mx-2">/</span>
+                    <span className="font-sans text-zinc-300">{currentSlide.label}</span>
+                  </p>
+                  <h2 className="text-base sm:text-lg font-serif font-semibold text-white leading-snug">
+                    {currentSlide.title}
+                  </h2>
+                  <p className="text-xs sm:text-[13px] text-zinc-300 line-clamp-2 mt-1 leading-relaxed">
+                    {currentSlide.caption}
+                  </p>
+                </div>
+
+                {/* Minimal grouped controls — kept off the center of the photo */}
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setLightboxImage(HERO_GALLERY[activeSlide].image)}
-                    className="pointer-events-auto p-2 rounded-full bg-black/75 hover:bg-[#D4AF37] text-white hover:text-black border border-white/20 transition-colors"
-                    title="Enlarge Image"
+                    onClick={goPrev}
+                    className="w-9 h-9 rounded-lg bg-black/60 hover:bg-black/85 border border-white/15 hover:border-white/35 text-white flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="Previous summit image"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goNext}
+                    className="w-9 h-9 rounded-lg bg-black/60 hover:bg-black/85 border border-white/15 hover:border-white/35 text-white flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="Next summit image"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsPaused((p) => !p)}
+                    className="w-9 h-9 rounded-lg bg-black/60 hover:bg-black/85 border border-white/15 hover:border-white/35 text-white flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label={isPaused ? 'Resume slideshow' : 'Pause slideshow'}
+                  >
+                    {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    className="w-9 h-9 rounded-lg bg-black/60 hover:bg-[#D4AF37] border border-white/15 hover:border-[#D4AF37] text-white hover:text-[#09090B] flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="View full size photograph"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
-
-                {/* Bottom Caption */}
-                <div className="absolute bottom-3 left-3 right-3 pointer-events-none text-left">
-                  <h4 className="text-sm sm:text-base font-serif font-bold text-white leading-snug drop-shadow-md">
-                    {HERO_GALLERY[activeSlide].title}
-                  </h4>
-                  <p className="text-[11px] text-gray-300 line-clamp-1 mt-0.5">
-                    {HERO_GALLERY[activeSlide].caption}
-                  </p>
-                </div>
-
-                {/* Navigation Arrows */}
-                <button
-                  onClick={() => setActiveSlide((prev) => (prev - 1 + HERO_GALLERY.length) % HERO_GALLERY.length)}
-                  className="absolute left-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/60 hover:bg-[#D4AF37] text-white hover:text-black transition-colors z-20 border border-white/20"
-                  aria-label="Previous image"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setActiveSlide((prev) => (prev + 1) % HERO_GALLERY.length)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/60 hover:bg-[#D4AF37] text-white hover:text-black transition-colors z-20 border border-white/20"
-                  aria-label="Next image"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
               </div>
 
-              {/* Thumbnail Strip */}
-              <div className="grid grid-cols-6 gap-2 mt-3">
-                {HERO_GALLERY.map((item, idx) => (
+              {/* Subtle hairline progress bar */}
+              <div className="absolute bottom-0 inset-x-0 h-[2px] bg-white/10" aria-hidden="true">
+                {!isPaused && !lightboxOpen && (
+                  <motion.div
+                    key={`progress-${activeSlide}`}
+                    className="h-full bg-[#D4AF37] origin-left"
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: 1 }}
+                    transition={{ duration: SLIDE_DURATION_MS / 1000, ease: 'linear' }}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Clean interactive chapter tabs for jumping to any summit photo */}
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2" role="tablist" aria-label="Summit gallery">
+              {HERO_GALLERY.map((item, idx) => {
+                const isActive = activeSlide === idx;
+                return (
                   <button
                     key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
                     onClick={() => setActiveSlide(idx)}
-                    className={`relative rounded-xl overflow-hidden aspect-[4/3] border transition-all ${
-                      activeSlide === idx
-                        ? 'border-white ring-2 ring-white/40 scale-105'
-                        : 'border-white/15 opacity-60 hover:opacity-100'
+                    className={`group text-left py-2 border-t transition-colors cursor-pointer ${
+                      isActive
+                        ? 'border-[#D4AF37] text-white'
+                        : 'border-white/10 text-zinc-500 hover:border-white/30 hover:text-zinc-300'
                     }`}
                   >
-                    <img
-                      src={item.image}
-                      alt={item.title}
-                      className="w-full h-full object-cover"
-                    />
+                    <span className="block text-[10px] font-mono tabular-nums">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span className="block text-[11px] font-medium truncate mt-0.5">
+                      {item.label}
+                    </span>
                   </button>
-                ))}
-              </div>
-
+                );
+              })}
             </div>
-          </motion.div>
+          </div>
         </div>
 
+        {/* Full-width bottom institutional proof strip */}
+        <div className="mt-14 lg:mt-16 pt-8 border-t border-white/10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-8">
+          {HERO_METRICS.map((metric) => (
+            <div key={metric.label} className="space-y-1">
+              <p className="text-2xl sm:text-3xl font-serif font-semibold text-white tabular-nums tracking-tight">
+                {metric.value}
+              </p>
+              <p className="text-xs text-zinc-400">{metric.label}</p>
+            </div>
+          ))}
+          <div className="col-span-2 sm:col-span-3 lg:col-span-1 flex items-end lg:justify-end">
+            <a
+              href="#programs"
+              className="group inline-flex items-center gap-2 text-xs font-medium text-zinc-300 hover:text-[#E2C267] transition-colors whitespace-nowrap"
+            >
+              <span>View Fellowship Programs</span>
+              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+            </a>
+          </div>
+        </div>
       </div>
 
-      {/* Fullscreen Lightbox Modal */}
+      {/* Fullscreen Lightbox */}
       <AnimatePresence>
-        {lightboxImage && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-md">
+        {lightboxOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/92 backdrop-blur-md"
+            role="dialog"
+            aria-modal="true"
+            aria-label={currentSlide.title}
+            onClick={() => setLightboxOpen(false)}
+          >
             <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
+              initial={{ opacity: 0, scale: 0.97 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="relative max-w-5xl w-full bg-[#0E0E14] border border-white/20 rounded-3xl p-4 sm:p-6 shadow-2xl"
+              exit={{ opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="relative max-w-5xl w-full bg-[#111114] border border-white/15 rounded-2xl p-4 sm:p-5 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
             >
-              <button
-                onClick={() => setLightboxImage(null)}
-                className="absolute top-4 right-4 z-10 p-2.5 rounded-full bg-black/70 hover:bg-[#D4AF37] text-white hover:text-black transition-colors border border-white/20"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center justify-between gap-4 pb-3 border-b border-white/10">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-mono tabular-nums text-[#E2C267]">{slideIndexLabel}</p>
+                  <h3 className="text-sm sm:text-base font-serif font-semibold text-white truncate">
+                    {currentSlide.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(false)}
+                  className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-zinc-200 transition-colors cursor-pointer"
+                  aria-label="Close lightbox"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-              <div className="rounded-2xl overflow-hidden max-h-[75vh] flex items-center justify-center bg-black">
+              <div className="mt-4 rounded-xl overflow-hidden max-h-[70vh] flex items-center justify-center bg-black">
                 <img
-                  src={lightboxImage}
-                  alt="Enlarged gallery view"
-                  className="max-h-[75vh] w-auto max-w-full object-contain rounded-xl"
+                  src={currentSlide.image}
+                  alt={currentSlide.title}
+                  className="max-h-[70vh] w-auto max-w-full object-contain"
                 />
               </div>
 
-              <div className="pt-4 flex items-center justify-between text-xs text-gray-400">
-                <span className="text-[#D4AF37] font-semibold">Golden Minds Africa</span>
-                <button
-                  onClick={() => setLightboxImage(null)}
-                  className="px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase"
-                >
-                  Close
-                </button>
+              <div className="mt-4 flex items-center justify-between gap-4 text-xs text-zinc-400">
+                <p className="line-clamp-1">{currentSlide.caption}</p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={goPrev}
+                    className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-white border border-white/10 transition-colors cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goNext}
+                    className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-white border border-white/10 transition-colors cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
-
     </section>
   );
 }
-

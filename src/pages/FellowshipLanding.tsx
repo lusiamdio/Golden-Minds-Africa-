@@ -11,10 +11,10 @@ interface FellowshipLandingProps {
 
 export default function FellowshipLanding({ onBack }: FellowshipLandingProps) {
   const fadeIn = {
-    initial: { opacity: 0, y: 20 },
+    initial: { opacity: 0, y: 16 },
     whileInView: { opacity: 1, y: 0 },
-    viewport: { once: true },
-    transition: { duration: 0.6 }
+    viewport: { once: true, amount: 'some' as const },
+    transition: { duration: 0.45 }
   };
 
   return (

@@ -334,7 +334,7 @@ export default function Assignments() {
 
         {/* Right Column: Editor / Details */}
         <div className="lg:col-span-2">
-          <AnimatePresence mode="wait">
+          <AnimatePresence initial={false}>
             {selectedAssignment ? (
               <motion.div
                 key={selectedAssignment.id}

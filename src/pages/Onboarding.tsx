@@ -226,9 +226,7 @@ export default function Onboarding() {
         leadershipTrack: formData.leadershipTrack,
         bio: formData.bio,
         skills: formData.skills,
-        onboardingCompleted: true,
-        participationScore: 100,
-        attendanceStreak: 1
+        onboardingCompleted: true
       });
 
       toast.success('Onboarding completed! Welcome to Golden Minds Africa Fellowship.', {

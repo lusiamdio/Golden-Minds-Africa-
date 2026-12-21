@@ -338,7 +338,7 @@ function CertificationsMain() {
 
       {/* Tab Content */}
       <div className="mt-8">
-        <AnimatePresence mode="wait">
+        <AnimatePresence initial={false}>
           
           {/* 1. DIGITAL CERTIFICATE (Locked Until Final Assignment Passed) */}
           {activeTab === 'certificate' && (

@@ -1,9 +1,12 @@
 /**
  * Client-Side Gemini Communication Utilities
- * 
- * Communicates strictly with our full-stack Express server endpoints (/api/gemini/*)
- * so that no Gemini SDK instantiation or API keys are exposed to the browser.
+ *
+ * Communicates strictly with our authenticated full-stack Express server endpoints
+ * (/api/gemini/*) so that no Gemini SDK instantiation or API keys are exposed
+ * to the browser and every request is authenticated with the user's Supabase JWT.
  */
+
+import { supabase } from './supabase';
 
 export interface GeminiCallParams {
   contents: any;
@@ -18,8 +21,25 @@ export interface GeminiServerResponse {
   fallbackUsed?: boolean;
 }
 
+async function getAuthAccessToken(): Promise<string> {
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token;
+  if (!token) {
+    throw new Error('Please sign in to use this feature.');
+  }
+  return token;
+}
+
+async function buildAuthHeaders(): Promise<Record<string, string>> {
+  const token = await getAuthAccessToken();
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
+}
+
 /**
- * Sends a content generation request to the server-side Gemini API.
+ * Sends an authenticated content generation request to the server-side Gemini API.
  */
 export async function generateGeminiContent({
   contents,
@@ -27,11 +47,10 @@ export async function generateGeminiContent({
   systemInstruction,
   config = {},
 }: GeminiCallParams): Promise<string> {
+  const headers = await buildAuthHeaders();
   const res = await fetch('/api/gemini/generate', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers,
     body: JSON.stringify({
       contents,
       model,
@@ -42,7 +61,7 @@ export async function generateGeminiContent({
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.error || `Server Gemini error: HTTP ${res.status}`);
+    throw new Error(errorData.error || `Server error: HTTP ${res.status}`);
   }
 
   const data: GeminiServerResponse = await res.json();
@@ -58,11 +77,10 @@ export async function generateGeminiContentFull({
   systemInstruction,
   config = {},
 }: GeminiCallParams): Promise<GeminiServerResponse> {
+  const headers = await buildAuthHeaders();
   const res = await fetch('/api/gemini/generate', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers,
     body: JSON.stringify({
       contents,
       model,
@@ -73,7 +91,7 @@ export async function generateGeminiContentFull({
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.error || `Server Gemini error: HTTP ${res.status}`);
+    throw new Error(errorData.error || `Server error: HTTP ${res.status}`);
   }
 
   return await res.json();
@@ -88,11 +106,10 @@ export async function* streamGeminiContent({
   systemInstruction,
   config = {},
 }: GeminiCallParams): AsyncGenerator<{ text: string; candidates?: any[] }> {
+  const headers = await buildAuthHeaders();
   const res = await fetch('/api/gemini/stream', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers,
     body: JSON.stringify({
       contents,
       model,
@@ -102,7 +119,8 @@ export async function* streamGeminiContent({
   });
 
   if (!res.ok || !res.body) {
-    throw new Error(`Failed to initiate stream: HTTP ${res.status}`);
+    const errorData = await res.json().catch(() => ({}));
+    throw new Error(errorData.error || `Failed to initiate stream: HTTP ${res.status}`);
   }
 
   const reader = res.body.getReader();
@@ -136,7 +154,7 @@ export async function* streamGeminiContent({
 }
 
 /**
- * Connect to the server-side Live API WebSocket.
+ * Connect to the authenticated server-side Live API WebSocket.
  */
 export interface LiveClientCallbacks {
   onOpen?: () => void;
@@ -155,15 +173,17 @@ export class LiveClientSession {
     this.voice = voice;
   }
 
-  connect(): Promise<void> {
+  async connect(): Promise<void> {
+    const token = await getAuthAccessToken();
+
     return new Promise((resolve, reject) => {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/api/gemini/live?voice=${encodeURIComponent(this.voice)}`;
+      const wsUrl = `${protocol}//${window.location.host}/api/gemini/live?voice=${encodeURIComponent(this.voice)}&token=${encodeURIComponent(token)}`;
 
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
-        // Connected to server proxy
+        // Connected to authenticated server proxy
       };
 
       this.ws.onmessage = (event) => {
@@ -224,7 +244,7 @@ export class LiveClientSession {
 
 /**
  * Backward compatibility alias for components that import ai object.
- * Dispatches to /api/gemini/generate on server.
+ * Dispatches to authenticated /api/gemini/generate on server.
  */
 export const ai = {
   models: {

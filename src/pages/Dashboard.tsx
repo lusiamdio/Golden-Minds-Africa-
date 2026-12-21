@@ -171,7 +171,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
         const leaderboardPromise = supabase
           .from('profiles')
           .select('*')
-          .order('participationScore', { ascending: false, nullsFirst: false })
+          .order('participation_score', { ascending: false, nullsFirst: false })
           .limit(5);
           
         const { data: leaderboardData } = await Promise.race([leaderboardPromise, timeoutPromise]);
@@ -196,9 +196,9 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
 
   const earnedBadges = [
     { id: 'pioneer', name: 'Pioneer', description: 'Joined the platform', icon: Award, color: 'text-purple-600', bg: 'bg-purple-50', earned: true },
-    { id: 'attendance', name: 'Consistent', description: '3+ day streak', icon: Calendar, color: 'text-green-600', bg: 'bg-green-50', earned: (profile?.attendanceStreak || 0) >= 3 },
-    { id: 'debater', name: 'Top Debater', description: 'Score > 50', icon: MessageCircle, color: 'text-[#ff4e00]', bg: 'bg-orange-50', earned: (profile?.participationScore || 0) >= 50 },
-    { id: 'contributor', name: 'Contributor', description: 'Score > 20', icon: BookOpen, color: 'text-blue-600', bg: 'bg-blue-50', earned: (profile?.participationScore || 0) >= 20 },
+    { id: 'attendance', name: 'Consistent', description: '3+ day streak', icon: Calendar, color: 'text-green-600', bg: 'bg-green-50', earned: (profile?.attendance_streak || 0) >= 3 },
+    { id: 'debater', name: 'Top Debater', description: 'Score > 50', icon: MessageCircle, color: 'text-[#ff4e00]', bg: 'bg-orange-50', earned: (profile?.participation_score || 0) >= 50 },
+    { id: 'contributor', name: 'Contributor', description: 'Score > 20', icon: BookOpen, color: 'text-blue-600', bg: 'bg-blue-50', earned: (profile?.participation_score || 0) >= 20 },
   ].filter(b => b.earned);
 
   const findNearbyHubs = async () => {
@@ -390,7 +390,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
         <div className="lg:col-span-2 space-y-6">
           {/* Next Session Card */}
           <motion.div 
-            initial={{ opacity: 0, y: 20 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             className="bg-[#1a1a1a] text-white rounded-3xl p-5 sm:p-6 md:p-8 shadow-xl relative overflow-hidden cursor-pointer hover:shadow-2xl hover:-translate-y-1.5 transition-all duration-300 group"
             onClick={() => navigate('/calendar/events/w1a-leadership-modern-world-theory')}
@@ -423,7 +423,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
           {/* Strategic Guidance & Maps Grounding */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
             <motion.div 
-              initial={{ opacity: 0, y: 20 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.1 }}
               className="bg-white rounded-3xl p-5 sm:p-6 md:p-8 shadow-md border border-gray-100 hover:shadow-xl hover:-translate-y-1.5 transition-all duration-300 cursor-pointer"
@@ -454,7 +454,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
             </motion.div>
 
             <motion.div 
-              initial={{ opacity: 0, y: 20 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.15 }}
               className="bg-white rounded-3xl p-5 sm:p-6 md:p-8 shadow-sm border border-gray-100 flex flex-col"
@@ -494,7 +494,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
 
           {/* Personal Impact Dashboard */}
           <motion.div 
-            initial={{ opacity: 0, y: 20 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.2 }}
             className="bg-white rounded-3xl p-5 sm:p-6 md:p-8 shadow-sm border border-gray-100"
@@ -560,7 +560,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
 
           {/* Active Learning & Study Heatmap */}
           <motion.div 
-            initial={{ opacity: 0, y: 20 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.22 }}
             className="bg-white rounded-3xl p-5 sm:p-6 md:p-8 shadow-sm border border-gray-100"
@@ -691,7 +691,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
 
           {/* Leaderboard Section */}
           <motion.div 
-            initial={{ opacity: 0, y: 20 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.2 }}
             className="bg-white rounded-3xl p-5 sm:p-6 md:p-8 shadow-sm border border-gray-100"
@@ -716,7 +716,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
               {leaderboard.map((user, index) => (
                 <motion.div 
                   layout 
-                  initial={{ opacity: 0, scale: 0.95 }} 
+                  initial={false} 
                   animate={{ opacity: 1, scale: 1 }} 
                   transition={{ duration: 0.3 }} 
                   key={user.id} 
@@ -750,7 +750,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
                   </div>
                   <div className="flex items-center gap-1 sm:gap-2 shrink-0 ml-2">
                     <Star className="w-3 h-3 sm:w-4 sm:h-4 text-yellow-500 fill-yellow-500" />
-                    <span className="font-bold text-sm sm:text-lg">{user.participationScore || 0}</span>
+                    <span className="font-bold text-sm sm:text-lg">{user.participation_score || 0}</span>
                   </div>
                 </motion.div>
               ))}
@@ -766,7 +766,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
           {/* Stats Grid */}
           <div className="grid grid-cols-2 gap-3 sm:gap-4">
             <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
+              initial={false}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: 0.2 }}
               className="bg-white rounded-3xl p-4 sm:p-6 shadow-sm border border-gray-100 flex flex-col items-center text-center"
@@ -774,12 +774,12 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
               <div className="w-10 h-10 sm:w-12 sm:h-12 bg-orange-50 text-[#ff4e00] rounded-full flex items-center justify-center mb-2 sm:mb-3">
                 <TrendingUp className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
-              <span className="text-2xl sm:text-3xl font-bold mb-1">{profile?.participationScore || 0}</span>
+              <span className="text-2xl sm:text-3xl font-bold mb-1">{profile?.participation_score || 0}</span>
               <span className="text-[10px] sm:text-xs text-gray-500 uppercase tracking-wider font-medium">Score</span>
             </motion.div>
 
             <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
+              initial={false}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: 0.3 }}
               className="bg-white rounded-3xl p-4 sm:p-6 shadow-sm border border-gray-100 flex flex-col items-center text-center"
@@ -787,14 +787,14 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
               <div className="w-10 h-10 sm:w-12 sm:h-12 bg-green-50 text-green-600 rounded-full flex items-center justify-center mb-2 sm:mb-3">
                 <Award className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
-              <span className="text-2xl sm:text-3xl font-bold mb-1">{profile?.attendanceStreak || 0}</span>
+              <span className="text-2xl sm:text-3xl font-bold mb-1">{profile?.attendance_streak || 0}</span>
               <span className="text-[10px] sm:text-xs text-gray-500 uppercase tracking-wider font-medium">Streak</span>
             </motion.div>
           </div>
 
           {/* My Badges */}
           <motion.div 
-            initial={{ opacity: 0, y: 20 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.35 }}
             className="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-gray-100"

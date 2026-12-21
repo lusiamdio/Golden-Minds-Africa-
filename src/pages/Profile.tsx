@@ -485,16 +485,16 @@ export default function Profile() {
                   <Eye className="w-4 h-4 text-[#d4af37]" />
                   <span className="text-[10px] text-emerald-500 font-mono font-bold">+24%</span>
                 </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.profileViews || 148}</div>
+                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.profileViews ?? 0}</div>
                 <div className="text-[11px] text-gray-500 dark:text-gray-400">Profile views (7d)</div>
               </div>
 
               <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
                 <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
                   <TrendingUp className="w-4 h-4 text-emerald-500" />
-                  <span className="text-[10px] text-[#d4af37] font-mono font-bold">Top 5%</span>
+                  <span className="text-[10px] text-[#d4af37] font-mono font-bold">Score</span>
                 </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.participationScore || 96} / 100</div>
+                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.participation_score ?? 0}</div>
                 <div className="text-[11px] text-gray-500 dark:text-gray-400">Participation score</div>
               </div>
 
@@ -503,7 +503,7 @@ export default function Profile() {
                   <Award className="w-4 h-4 text-amber-500" />
                   <span className="text-[10px] text-emerald-500 font-mono font-bold">Active</span>
                 </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.attendanceStreak || 12} days</div>
+                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.attendance_streak ?? 0} days</div>
                 <div className="text-[11px] text-gray-500 dark:text-gray-400">Attendance streak</div>
               </div>
 
@@ -512,7 +512,7 @@ export default function Profile() {
                   <Search className="w-4 h-4 text-blue-500" />
                   <span className="text-[10px] text-blue-500 font-mono font-bold">Directory</span>
                 </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.searchAppearances || 42}</div>
+                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.searchAppearances ?? 0}</div>
                 <div className="text-[11px] text-gray-500 dark:text-gray-400">Search appearances</div>
               </div>
             </div>

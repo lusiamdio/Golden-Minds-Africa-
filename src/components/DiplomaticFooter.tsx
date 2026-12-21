@@ -37,7 +37,8 @@ export default function DiplomaticFooter() {
       setSubMessage(res.message);
       setEmail('');
     } else {
-      setSubMessage('An error occurred. Please try again.');
+      setSubSuccess(false);
+      setSubMessage(res.message || 'Unable to subscribe right now. Please try again later.');
     }
   };
 
@@ -64,31 +65,36 @@ export default function DiplomaticFooter() {
                 <span>{subMessage || 'Thank you for subscribing!'}</span>
               </div>
             ) : (
-              <form onSubmit={handleSubscribe} className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <Mail className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Enter your diplomatic or personal email..."
-                    className="w-full pl-11 pr-4 py-3.5 bg-black/60 border border-white/15 rounded-full text-xs text-white placeholder-gray-500 focus:outline-none focus:border-white/40 transition-colors"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={subscribing}
-                  className="px-6 py-3.5 rounded-full bg-white text-black font-bold text-xs uppercase tracking-wider hover:bg-gray-200 transition-all flex items-center gap-2 shrink-0 disabled:opacity-50"
-                >
-                  {subscribing ? 'Joining...' : (
-                    <>
-                      <span>Subscribe</span>
-                      <Send className="w-3.5 h-3.5" />
-                    </>
-                  )}
-                </button>
-              </form>
+              <div className="space-y-2">
+                <form onSubmit={handleSubscribe} className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Mail className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Enter your diplomatic or personal email..."
+                      className="w-full pl-11 pr-4 py-3.5 bg-black/60 border border-white/15 rounded-full text-xs text-white placeholder-gray-500 focus:outline-none focus:border-white/40 transition-colors"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={subscribing}
+                    className="px-6 py-3.5 rounded-full bg-white text-black font-bold text-xs uppercase tracking-wider hover:bg-gray-200 transition-all flex items-center gap-2 shrink-0 disabled:opacity-50"
+                  >
+                    {subscribing ? 'Joining...' : (
+                      <>
+                        <span>Subscribe</span>
+                        <Send className="w-3.5 h-3.5" />
+                      </>
+                    )}
+                  </button>
+                </form>
+                {subMessage && !subSuccess && (
+                  <p role="alert" className="text-xs text-red-400 pl-4">{subMessage}</p>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -215,18 +221,22 @@ export default function DiplomaticFooter() {
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                <a href="mailto:enquire@goldenmindsafrica.co.za" className="hover:text-[#D4AF37] transition-colors">enquire@goldenmindsafrica.co.za</a>
-              </div>
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <span className="text-gray-400">Protocol:</span>
                 <a href="mailto:protocol@goldenmindsafrica.co.za" className="hover:text-[#D4AF37] transition-colors">protocol@goldenmindsafrica.co.za</a>
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <span className="text-gray-400">Enquiries:</span>
+                <a href="mailto:enquire@goldenmindsafrica.co.za" className="hover:text-[#D4AF37] transition-colors">enquire@goldenmindsafrica.co.za</a>
+              </div>
+              <div className="flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <span className="text-gray-400">Chapters:</span>
                 <a href="mailto:chapters@goldenmindsafrica.co.za" className="hover:text-[#D4AF37] transition-colors">chapters@goldenmindsafrica.co.za</a>
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <span className="text-gray-400">Partnerships:</span>
                 <a href="mailto:partnership@goldenmindsafrica.co.za" className="hover:text-[#D4AF37] transition-colors">partnership@goldenmindsafrica.co.za</a>
               </div>
             </div>

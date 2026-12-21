@@ -847,7 +847,7 @@ export default function AINotes() {
         
         {/* Main Workspace Frame */}
         <div className="lg:col-span-2 space-y-6">
-          <AnimatePresence mode="wait">
+          <AnimatePresence initial={false}>
             
             {/* TAB 1: EXECUTIVE ADVISOR */}
             {activeTab === 'chat' && (

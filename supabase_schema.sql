@@ -1,153 +1,186 @@
 -- =========================================================================
--- GOLDEN MINDS AFRICA - MASTER DATABASE SCHEMA
+-- GOLDEN MINDS AFRICA - HARDENED DATABASE SCHEMA (Fresh Install)
 -- Target Platform: Supabase (PostgreSQL 15+)
--- Features: Real-time synchronization, Firebase Auth UUID bridging,
---           Trigger-based score replication, and Community Moderation.
+-- NOTE: To upgrade an EXISTING live database without losing data,
+--       run supabase_migration.sql instead of this file.
 -- =========================================================================
 
--- Enable required extensions
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- ==========================================
--- 1. DROP EXISTING CONFLICTING SCHEMAS (Clean Slate)
--- ==========================================
-DROP TABLE IF EXISTS "public"."likes" CASCADE;
-DROP TABLE IF EXISTS "public"."posts" CASCADE;
-DROP TABLE IF EXISTS "public"."ai_notes" CASCADE;
--- Backup existing attendance/debates/profiles table if needed, otherwise recreate
-DROP TABLE IF EXISTS "public"."attendance" CASCADE;
-DROP TABLE IF EXISTS "public"."debates" CASCADE;
-DROP TABLE IF EXISTS "public"."profiles" CASCADE;
-
--- ==========================================
--- 2. CREATE MASTER TABLES
+-- 1. MASTER TABLES
 -- ==========================================
 
--- A. PROFILES (Users and Roles synchronizer)
-CREATE TABLE "public"."profiles" (
-    "id" UUID PRIMARY KEY, -- Deterministic UUID mapped from Firebase Auth UID
-    "full_name" TEXT NOT NULL,
+-- A. PROFILES (Linked strictly to Supabase Auth auth.users)
+CREATE TABLE IF NOT EXISTS "public"."profiles" (
+    "id" UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    "full_name" TEXT NOT NULL DEFAULT '',
     "avatar_url" TEXT DEFAULT '',
-    "role" TEXT DEFAULT 'student' CHECK ("role" IN ('fellow', 'admin', 'moderator', 'student', 'mentor')),
+    "role" TEXT NOT NULL DEFAULT 'fellow' CHECK ("role" IN ('fellow', 'admin', 'moderator', 'student', 'mentor')),
     "bio" TEXT,
     "skills" TEXT[] DEFAULT '{}'::TEXT[],
-    "participationScore" INTEGER DEFAULT 0, -- CamelCase column for direct UI sorting compatibility 
-    "participation_score" INTEGER DEFAULT 0, -- Standard snake_case column
-    "attendanceStreak" INTEGER DEFAULT 0,    -- CamelCase column
-    "attendance_streak" INTEGER DEFAULT 0,   -- Standard snake_case column
-    "created_at" TIMESTAMPTZ DEFAULT NOW()
+    "participation_score" INTEGER NOT NULL DEFAULT 0 CHECK ("participation_score" >= 0),
+    "attendance_streak" INTEGER NOT NULL DEFAULT 0 CHECK ("attendance_streak" >= 0),
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Index commonly searched fields on profiles
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON "public"."profiles"("role");
-CREATE INDEX IF NOT EXISTS idx_profiles_participation_score ON "public"."profiles"("participationScore" DESC);
+CREATE INDEX IF NOT EXISTS idx_profiles_participation_score ON "public"."profiles"("participation_score" DESC);
 
--- B. DEBATES (Academic programs and Sessions proxy)
-CREATE TABLE "public"."debates" (
+-- B. DEBATES (Academic programs and sessions)
+CREATE TABLE IF NOT EXISTS "public"."debates" (
     "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     "topic" TEXT NOT NULL,
     "description" TEXT DEFAULT '',
     "scheduled_for" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    "status" TEXT DEFAULT 'upcoming' CHECK ("status" IN ('upcoming', 'live', 'completed')),
+    "status" TEXT NOT NULL DEFAULT 'upcoming' CHECK ("status" IN ('upcoming', 'live', 'completed')),
     "created_by" UUID REFERENCES "public"."profiles"("id") ON DELETE SET NULL,
-    "created_at" TIMESTAMPTZ DEFAULT NOW()
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_debates_scheduled ON "public"."debates"("scheduled_for" DESC);
 
--- C. ATTENDANCE (Smart geo-verified signature log)
-CREATE TABLE "public"."attendance" (
+-- C. SESSIONS (Venue coordinates for server-side attendance verification)
+CREATE TABLE IF NOT EXISTS "public"."sessions" (
     "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    "session_id" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "venue_name" TEXT NOT NULL DEFAULT '',
+    "venue_lat" DOUBLE PRECISION,
+    "venue_lng" DOUBLE PRECISION,
+    "radius_meters" INTEGER NOT NULL DEFAULT 250 CHECK ("radius_meters" > 0 AND "radius_meters" <= 10000),
+    "starts_at" TIMESTAMPTZ NOT NULL,
+    "ends_at" TIMESTAMPTZ NOT NULL,
+    "is_active" BOOLEAN NOT NULL DEFAULT TRUE,
+    "created_by" UUID REFERENCES "public"."profiles"("id") ON DELETE SET NULL,
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT valid_session_window CHECK ("ends_at" > "starts_at")
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_window ON "public"."sessions"("starts_at" DESC, "is_active");
+
+-- D. ATTENDANCE (One row per session per fellow; verified server-side)
+CREATE TABLE IF NOT EXISTS "public"."attendance" (
+    "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    "session_id" UUID NOT NULL REFERENCES "public"."sessions"("id") ON DELETE CASCADE,
     "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
     "status" TEXT NOT NULL DEFAULT 'present' CHECK ("status" IN ('present', 'absent', 'excused', 'late')),
-    "geo_verified" BOOLEAN DEFAULT FALSE,
+    "geo_verified" BOOLEAN NOT NULL DEFAULT FALSE,
     "latitude" DOUBLE PRECISION,
     "longitude" DOUBLE PRECISION,
-    "created_at" TIMESTAMPTZ DEFAULT NOW()
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_session_user_attendance UNIQUE ("session_id", "user_id")
 );
 
 CREATE INDEX IF NOT EXISTS idx_attendance_user ON "public"."attendance"("user_id");
+CREATE INDEX IF NOT EXISTS idx_attendance_session ON "public"."attendance"("session_id");
 CREATE INDEX IF NOT EXISTS idx_attendance_created_at ON "public"."attendance"("created_at" DESC);
 
--- D. FORUM POSTS (Community collaboration hub)
-CREATE TABLE "public"."posts" (
+-- E. FORUM POSTS (Public community content ONLY - never store admin state or PII)
+CREATE TABLE IF NOT EXISTS "public"."posts" (
     "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     "author_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
     "title" TEXT NOT NULL,
     "content" TEXT NOT NULL,
     "tags" TEXT[] DEFAULT '{}'::TEXT[],
-    "type" TEXT NOT NULL DEFAULT 'post',
-    "created_at" TIMESTAMPTZ DEFAULT NOW()
+    "type" TEXT NOT NULL DEFAULT 'post' CHECK ("type" <> 'admin_state'),
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_posts_author ON "public"."posts"("author_id");
 CREATE INDEX IF NOT EXISTS idx_posts_created_at ON "public"."posts"("created_at" DESC);
 
--- E. FORUM LIKES (Real-time dynamic upvoting counter)
-CREATE TABLE "public"."likes" (
+-- F. FORUM LIKES (One upvote per user per post)
+CREATE TABLE IF NOT EXISTS "public"."likes" (
     "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     "post_id" UUID NOT NULL REFERENCES "public"."posts"("id") ON DELETE CASCADE,
     "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
-    "created_at" TIMESTAMPTZ DEFAULT NOW(),
-    CONSTRAINT unique_post_user_like UNIQUE("post_id", "user_id") -- Restricts user to 1 upvote per post
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_post_user_like UNIQUE("post_id", "user_id")
 );
 
 CREATE INDEX IF NOT EXISTS idx_likes_post ON "public"."likes"("post_id");
 
--- F. AI NOTES (Speech dictation and manual study materials)
-CREATE TABLE "public"."ai_notes" (
+-- G. AI NOTES (Private per-user study materials)
+CREATE TABLE IF NOT EXISTS "public"."ai_notes" (
     "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
     "session_id" TEXT NOT NULL,
     "content" TEXT NOT NULL,
     "summary" TEXT NOT NULL,
     "tags" TEXT[] DEFAULT '{}'::TEXT[],
-    "created_at" TIMESTAMPTZ DEFAULT NOW()
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_ai_notes_user ON "public"."ai_notes"("user_id");
 CREATE INDEX IF NOT EXISTS idx_ai_notes_created_at ON "public"."ai_notes"("created_at" DESC);
 
+-- H. ADMIN STATE (Dedicated table with admin-only access; replaces public.posts admin_state blobs)
+CREATE TABLE IF NOT EXISTS "public"."admin_state" (
+    "key" TEXT PRIMARY KEY,
+    "value" JSONB NOT NULL DEFAULT '{}'::JSONB,
+    "updated_by" UUID REFERENCES "public"."profiles"("id") ON DELETE SET NULL,
+    "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- I. SUBSCRIBERS (Insert-only newsletter table; no public read)
+CREATE TABLE IF NOT EXISTS "public"."subscribers" (
+    "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    "email" TEXT NOT NULL UNIQUE,
+    "subscribed_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT valid_subscriber_email CHECK ("email" ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$')
+);
 
 -- ==========================================
--- 3. AUTOMATION TRIGGERS FOR DUAL-COMPATIBILITY
+-- 2. HELPER FUNCTIONS (SECURITY DEFINER)
 -- ==========================================
 
--- Function to perfectly synchronize camelCase and snake_case scores/streaks in profiles
-CREATE OR REPLACE FUNCTION "public"."sync_profile_columns"()
-RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION "public"."is_admin"()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = auth.uid()
+      AND role = 'admin'
+  );
+$$;
+
+REVOKE ALL ON FUNCTION "public"."is_admin"() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION "public"."is_admin"() TO anon, authenticated;
+
+-- Automatically create a fellow profile row when a new Auth user signs up
+CREATE OR REPLACE FUNCTION "public"."handle_new_user"()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 BEGIN
-    -- Synchronize participationScore
-    IF NEW."participationScore" IS DISTINCT FROM OLD."participationScore" THEN
-        NEW."participation_score" := NEW."participationScore";
-    ELSIF NEW."participation_score" IS DISTINCT FROM OLD."participation_score" THEN
-        NEW."participationScore" := NEW."participation_score";
-    END IF;
-
-    -- Synchronize attendanceStreak
-    IF NEW."attendanceStreak" IS DISTINCT FROM OLD."attendanceStreak" THEN
-        NEW."attendance_streak" := NEW."attendanceStreak";
-    ELSIF NEW."attendance_streak" IS DISTINCT FROM OLD."attendance_streak" THEN
-        NEW."attendanceStreak" := NEW."attendance_streak";
-    END IF;
-
-    RETURN NEW;
+  INSERT INTO public.profiles (id, full_name, avatar_url, role)
+  VALUES (
+    NEW.id,
+    COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', ''),
+    COALESCE(NEW.raw_user_meta_data->>'avatar_url', NEW.raw_user_meta_data->>'picture', ''),
+    'fellow'
+  )
+  ON CONFLICT (id) DO NOTHING;
+  RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
--- Hook the synchronization trigger to the profiles table
-CREATE OR REPLACE TRIGGER trg_sync_profile_columns
-BEFORE INSERT OR UPDATE ON "public"."profiles"
-FOR EACH ROW
-EXECUTE FUNCTION "public"."sync_profile_columns"();
-
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+AFTER INSERT ON auth.users
+FOR EACH ROW EXECUTE FUNCTION "public"."handle_new_user"();
 
 -- ==========================================
--- 4. REAL-TIME MULTIPLE-ROLE ENABLING PUBLICATION
+-- 3. REALTIME PUBLICATION
 -- ==========================================
 
--- Rebuild the Supabase Realtime publication to broadcast events on our tables in real time
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
@@ -155,91 +188,208 @@ BEGIN
   END IF;
 END $$;
 
--- Enable real-time replication for our tables
 ALTER PUBLICATION supabase_realtime ADD TABLE "public"."profiles";
 ALTER PUBLICATION supabase_realtime ADD TABLE "public"."debates";
+ALTER PUBLICATION supabase_realtime ADD TABLE "public"."sessions";
 ALTER PUBLICATION supabase_realtime ADD TABLE "public"."attendance";
 ALTER PUBLICATION supabase_realtime ADD TABLE "public"."posts";
 ALTER PUBLICATION supabase_realtime ADD TABLE "public"."likes";
 ALTER PUBLICATION supabase_realtime ADD TABLE "public"."ai_notes";
-
+ALTER PUBLICATION supabase_realtime ADD TABLE "public"."admin_state";
 
 -- ==========================================
--- 5. STORAGE BUCKET INTEGRATION (Avatars)
+-- 4. STORAGE BUCKET (Avatars)
 -- ==========================================
-INSERT INTO storage.buckets (id, name, public) 
+INSERT INTO storage.buckets (id, name, public)
 VALUES ('avatars', 'avatars', true)
 ON CONFLICT (id) DO NOTHING;
 
-
 -- ==========================================
--- 6. SECURITY & POLICIES (RLS - Row Level Security)
+-- 5. STRICT ROW-LEVEL SECURITY (RLS) POLICIES
 -- ==========================================
 
--- Activate row level security
 ALTER TABLE "public"."profiles" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."debates" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."sessions" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."attendance" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."posts" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."likes" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."ai_notes" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."admin_state" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."subscribers" ENABLE ROW LEVEL SECURITY;
 
--- Setup general transparent and secure access policies
-
--- Profiles policies
-CREATE POLICY "Public profiles are viewable by everyone" 
-ON "public"."profiles" FOR SELECT 
+-- PROFILES: Authenticated users can view basic profiles (or own/admin);
+-- users may only insert/update their own non-privileged fields.
+CREATE POLICY "Authenticated users can view profiles"
+ON "public"."profiles" FOR SELECT
+TO authenticated
 USING (true);
 
-CREATE POLICY "Users can insert their own profiles" 
-ON "public"."profiles" FOR INSERT 
-WITH CHECK (true); -- Mapped deterministically from Firebase client auth flow
+CREATE POLICY "Users can insert own non-admin profile"
+ON "public"."profiles" FOR INSERT
+TO authenticated
+WITH CHECK (
+  auth.uid() = id
+  AND role = 'fellow'
+  AND participation_score = 0
+  AND attendance_streak = 0
+);
 
-CREATE POLICY "Users can update their own profile" 
-ON "public"."profiles" FOR UPDATE 
-USING (true); -- Fully open/secure fallback for easy cross-platform logins
+CREATE POLICY "Users can update own profile without privilege escalation"
+ON "public"."profiles" FOR UPDATE
+TO authenticated
+USING (auth.uid() = id OR public.is_admin())
+WITH CHECK (
+  public.is_admin()
+  OR (
+    auth.uid() = id
+    AND role = (SELECT p.role FROM public.profiles p WHERE p.id = auth.uid())
+    AND participation_score = (SELECT p.participation_score FROM public.profiles p WHERE p.id = auth.uid())
+    AND attendance_streak = (SELECT p.attendance_streak FROM public.profiles p WHERE p.id = auth.uid())
+  )
+);
 
--- Debates policies
-CREATE POLICY "Debates are viewable by everyone" 
-ON "public"."debates" FOR SELECT 
+CREATE POLICY "Admins can delete profiles"
+ON "public"."profiles" FOR DELETE
+TO authenticated
+USING (public.is_admin());
+
+-- DEBATES: Viewable by signed-in users (and public schedule if desired); admin writes only
+CREATE POLICY "Debates are readable"
+ON "public"."debates" FOR SELECT
+TO anon, authenticated
 USING (true);
 
-CREATE POLICY "Admins or authors can insert/update debates" 
-ON "public"."debates" FOR ALL 
+CREATE POLICY "Admins can manage debates"
+ON "public"."debates" FOR ALL
+TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
+
+-- SESSIONS: Authenticated users can read active session metadata; admins manage all
+CREATE POLICY "Authenticated users can view active sessions"
+ON "public"."sessions" FOR SELECT
+TO authenticated
+USING (is_active = true OR public.is_admin());
+
+CREATE POLICY "Admins can manage sessions"
+ON "public"."sessions" FOR ALL
+TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
+
+-- ATTENDANCE: Strictly own-row SELECT; admins can view all.
+-- Direct browser INSERT is disallowed for geo_verified=true; server API verifies location
+-- using service role or enforces geo_verified = false for unverified requests.
+CREATE POLICY "Users can view own attendance or admin"
+ON "public"."attendance" FOR SELECT
+TO authenticated
+USING (auth.uid() = user_id OR public.is_admin());
+
+CREATE POLICY "Users can insert unverified own attendance only"
+ON "public"."attendance" FOR INSERT
+TO authenticated
+WITH CHECK (
+  auth.uid() = user_id
+  AND geo_verified = false
+);
+
+CREATE POLICY "Admins can update or delete attendance"
+ON "public"."attendance" FOR UPDATE
+TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
+
+CREATE POLICY "Admins can delete attendance"
+ON "public"."attendance" FOR DELETE
+TO authenticated
+USING (public.is_admin());
+
+-- POSTS: Authenticated users can read non-admin-state posts; own-row writes + admin moderation
+CREATE POLICY "Authenticated users can read forum posts"
+ON "public"."posts" FOR SELECT
+TO authenticated
+USING (type <> 'admin_state');
+
+CREATE POLICY "Users can create own forum posts"
+ON "public"."posts" FOR INSERT
+TO authenticated
+WITH CHECK (
+  auth.uid() = author_id
+  AND type <> 'admin_state'
+);
+
+CREATE POLICY "Authors or admins can update posts"
+ON "public"."posts" FOR UPDATE
+TO authenticated
+USING (auth.uid() = author_id OR public.is_admin())
+WITH CHECK (
+  (auth.uid() = author_id OR public.is_admin())
+  AND type <> 'admin_state'
+);
+
+CREATE POLICY "Authors or admins can delete posts"
+ON "public"."posts" FOR DELETE
+TO authenticated
+USING (auth.uid() = author_id OR public.is_admin());
+
+-- LIKES: Authenticated users read; own-row insert/delete
+CREATE POLICY "Authenticated users can view likes"
+ON "public"."likes" FOR SELECT
+TO authenticated
 USING (true);
 
--- Attendance policies
-CREATE POLICY "Users can view their attendance logs" 
-ON "public"."attendance" FOR SELECT 
-USING (true);
+CREATE POLICY "Users can add own likes"
+ON "public"."likes" FOR INSERT
+TO authenticated
+WITH CHECK (auth.uid() = user_id);
 
-CREATE POLICY "Users can sign their own attendance" 
-ON "public"."attendance" FOR INSERT 
-WITH CHECK (true);
+CREATE POLICY "Users can remove own likes"
+ON "public"."likes" FOR DELETE
+TO authenticated
+USING (auth.uid() = user_id OR public.is_admin());
 
--- Posts policies
-CREATE POLICY "Forum posts are visible to clear users" 
-ON "public"."posts" FOR SELECT 
-USING (true);
+-- AI NOTES: Strictly private to the owning user (or admin audit)
+CREATE POLICY "Users can view own notes"
+ON "public"."ai_notes" FOR SELECT
+TO authenticated
+USING (auth.uid() = user_id);
 
-CREATE POLICY "Users can create and modify forum posts" 
-ON "public"."posts" FOR ALL 
-USING (true);
+CREATE POLICY "Users can insert own notes"
+ON "public"."ai_notes" FOR INSERT
+TO authenticated
+WITH CHECK (auth.uid() = user_id);
 
--- Likes policies
-CREATE POLICY "Upvotes are read-accessible" 
-ON "public"."likes" FOR SELECT 
-USING (true);
+CREATE POLICY "Users can update own notes"
+ON "public"."ai_notes" FOR UPDATE
+TO authenticated
+USING (auth.uid() = user_id)
+WITH CHECK (auth.uid() = user_id);
 
-CREATE POLICY "Users can trigger upvotes" 
-ON "public"."likes" FOR ALL 
-USING (true);
+CREATE POLICY "Users can delete own notes"
+ON "public"."ai_notes" FOR DELETE
+TO authenticated
+USING (auth.uid() = user_id);
 
--- AI Notes policies
-CREATE POLICY "Users can fetch only their own study notes" 
-ON "public"."ai_notes" FOR SELECT 
-USING (true);
+-- ADMIN STATE: Strictly admin-only read and write
+CREATE POLICY "Only admins can access admin_state"
+ON "public"."admin_state" FOR ALL
+TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
 
-CREATE POLICY "Users can write and delete their own study notes" 
-ON "public"."ai_notes" FOR ALL 
-USING (true);
+-- SUBSCRIBERS: Insert-only for anon and authenticated; only admins can read/manage
+CREATE POLICY "Anyone can subscribe with valid email"
+ON "public"."subscribers" FOR INSERT
+TO anon, authenticated
+WITH CHECK (email ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+CREATE POLICY "Only admins can view subscribers"
+ON "public"."subscribers" FOR SELECT
+TO authenticated
+USING (public.is_admin());
+
+CREATE POLICY "Only admins can delete subscribers"
+ON "public"."subscribers" FOR DELETE
+TO authenticated
+USING (public.is_admin());

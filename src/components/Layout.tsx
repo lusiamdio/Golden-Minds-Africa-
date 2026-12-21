@@ -42,7 +42,7 @@ const MASTER_SEARCH_INDEX = [
 ];
 
 export default function Layout() {
-  const { user, profile, loading, setAccessToken, loginSuperAdmin, logoutSuperAdmin, logout, isSuperAdmin } = useAuth();
+  const { user, profile, loading, logout, isSuperAdmin } = useAuth();
   const { users } = useAdminState();
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
@@ -62,6 +62,7 @@ export default function Layout() {
   const [globalSearch, setGlobalSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const mainScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -114,25 +115,6 @@ export default function Layout() {
       setAuthError('Authentication took longer than expected. Please retry or continue as guest.');
     }, 7000);
 
-    // Check for super admin credentials
-    if (authMode === 'login' && email === 'simao@neurogrowthlabs.co.za' && password === 'GoldenMindsAfrica') {
-      try {
-        clearTimeout(loginSafetyTimer);
-        if (loginSuperAdmin) {
-          loginSuperAdmin();
-        }
-        setAuthSuccess('Welcome back, Super Admin!');
-        navigate('/admin', { replace: true });
-        setIsLoggingIn(false);
-        return;
-      } catch (err: any) {
-        clearTimeout(loginSafetyTimer);
-        setAuthError(err?.message || 'Failed log in as super admin');
-        setIsLoggingIn(false);
-        return;
-      }
-    }
-    
     try {
       if (authMode === 'signup') {
         const { data, error } = await supabase.auth.signUp({
@@ -191,14 +173,9 @@ export default function Layout() {
 
   const handleLogout = async () => {
     try {
-      sessionStorage.removeItem('gma-super-admin-redirected');
       sessionStorage.removeItem('gma_portal_active');
       sessionStorage.removeItem('intended_role');
-      if (logout) {
-        await logout();
-      } else if (logoutSuperAdmin) {
-        logoutSuperAdmin();
-      }
+      await logout();
     } catch (e) {
       console.warn('Logout error:', e);
     } finally {
@@ -213,30 +190,24 @@ export default function Layout() {
     if (landingView !== 'none') return;
 
     if (user && profile) {
-      // Direct session-based redirect for Super Admin
-      if ((user.email === 'simao@neurogrowthlabs.co.za' || profile.role === 'admin') && !sessionStorage.getItem('gma-super-admin-redirected')) {
-        sessionStorage.setItem('gma-super-admin-redirected', 'true');
-        navigate('/admin', { replace: true });
-        return;
-      }
-
       const intendedRole = sessionStorage.getItem('intended_role');
       if (intendedRole === 'admin') {
         sessionStorage.removeItem('intended_role');
-        if (profile.role === 'admin') {
-          if (location.pathname !== '/admin') {
-            navigate('/admin', { replace: true });
-          }
+        if (isSuperAdmin && location.pathname !== '/admin') {
+          navigate('/admin', { replace: true });
         }
-      } else if (profile.role !== 'admin' && !localStorage.getItem('onboardingComplete') && location.pathname !== '/onboarding') {
+      } else if (!isSuperAdmin && !profile.onboardingCompleted && location.pathname !== '/onboarding') {
         navigate('/onboarding', { replace: true });
       }
     }
-  }, [user, profile, navigate, location, landingView]);
+  }, [user, profile, isSuperAdmin, navigate, location, landingView]);
 
-  // Close mobile menu when route changes
+  // Close mobile menu and scroll content pane to top when route changes
   useEffect(() => {
     setMobileMenuOpen(false);
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
   }, [location.pathname]);
 
   // Quote rotation
@@ -861,22 +832,10 @@ export default function Layout() {
           </div>
         </header>
 
-        <div className="flex-1 overflow-auto p-4 md:p-8 w-full">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 12, scale: 0.995 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.995 }}
-              transition={{
-                duration: 0.3,
-                ease: [0.16, 1, 0.3, 1]
-              }}
-              className="w-full h-full"
-            >
-              <Outlet />
-            </motion.div>
-          </AnimatePresence>
+        <div ref={mainScrollRef} className="flex-1 overflow-auto p-4 md:p-8 w-full">
+          <div key={location.pathname} className="w-full min-h-[60vh]">
+            <Outlet />
+          </div>
 
           {/* Fellowship Platform Official Contact Directory Footer */}
           <footer className="mt-10 pt-6 border-t border-gray-200 dark:border-zinc-800 text-xs text-gray-500 dark:text-gray-400">

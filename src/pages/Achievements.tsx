@@ -12,7 +12,7 @@ const BADGES = [
     name: 'Dedicated Scholar', 
     description: 'Maintain a 5+ days attendance streak', 
     icon: Star, 
-    condition: (p: any) => (p?.attendanceStreak || 0) >= 5, 
+    condition: (p: any) => (p?.attendance_streak || 0) >= 5, 
     bg: 'bg-amber-50', 
     border: 'border-amber-200', 
     color: 'text-amber-600' 
@@ -22,7 +22,7 @@ const BADGES = [
     name: 'Vibrant Voice', 
     description: 'Reach 100+ Fellowship XP', 
     icon: Trophy, 
-    condition: (p: any) => (p?.participationScore || 0) >= 100, 
+    condition: (p: any) => (p?.participation_score || 0) >= 100, 
     bg: 'bg-emerald-50', 
     border: 'border-emerald-200', 
     color: 'text-emerald-600' 
@@ -32,7 +32,7 @@ const BADGES = [
     name: 'GMA Visionary', 
     description: 'Reach Level 5+ on GMA Platform', 
     icon: Crown, 
-    condition: (p: any) => (Math.floor((p?.participationScore || 0) / 50) + 1) >= 5, 
+    condition: (p: any) => (Math.floor((p?.participation_score || 0) / 50) + 1) >= 5, 
     bg: 'bg-purple-50', 
     border: 'border-purple-200', 
     color: 'text-purple-600' 
@@ -43,7 +43,7 @@ export default function Achievements() {
   const { profile } = useAuth();
   const navigate = useNavigate();
 
-  const score = profile?.participationScore || 0;
+  const score = profile?.participation_score || 0;
   const level = Math.floor(score / 50) + 1;
   const nextLevelScore = level * 50;
   const progress = (score % 50) / 50 * 100;
@@ -92,7 +92,7 @@ export default function Achievements() {
       doc.setTextColor(110, 110, 110);
       doc.text(`Current Leadership Rank: Level ${level} Fellow`, 15, 66);
       doc.text(`Total Lifetime Participation XP Score: ${score} points`, 15, 72);
-      doc.text(`Consecutive Lecture Attendance Streak: ${profile?.attendanceStreak || 0} days`, 15, 78);
+      doc.text(`Consecutive Lecture Attendance Streak: ${profile?.attendance_streak || 0} days`, 15, 78);
 
       // Separator line
       doc.setDrawColor(220, 220, 220);
@@ -227,7 +227,7 @@ export default function Achievements() {
               </div>
               <div className="flex justify-between items-center p-3 bg-gray-50 rounded-xl">
                 <span className="text-sm sm:text-base text-gray-600 font-medium">Attendance Streak</span>
-                <span className="font-bold text-base sm:text-lg">{profile?.attendanceStreak || 0} days</span>
+                <span className="font-bold text-base sm:text-lg">{profile?.attendance_streak || 0} days</span>
               </div>
               <div className="flex justify-between items-center p-3 bg-gray-50 rounded-xl">
                 <span className="text-sm sm:text-base text-gray-600 font-medium">Global Rank</span>

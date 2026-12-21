@@ -183,20 +183,22 @@ export default function Ecosystem() {
 
     setFeed(prev => [published, ...prev]);
 
-    // Also attempt remote DB persistence
-    try {
-      await supabase
-        .from('posts')
-        .insert([{
-          id: published.id,
-          author_id: user?.id || 'e0000000-0000-0000-0000-000000000000',
-          title,
-          content,
-          tags,
-          type: composeType
-        }]);
-    } catch (err) {
-      // Handled gracefully by local-first realtime layer
+    // Persist to Supabase only for authenticated users
+    if (user?.id) {
+      try {
+        await supabase
+          .from('posts')
+          .insert([{
+            id: published.id,
+            author_id: user.id,
+            title,
+            content,
+            tags,
+            type: composeType
+          }]);
+      } catch (err) {
+        console.warn('Unable to persist post to database:', err);
+      }
     }
 
     setIsComposing(false);

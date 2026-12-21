@@ -25,7 +25,7 @@ export default function Admin() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const activeTab = searchParams.get('tab') || 'analytics';
-  const { user, loginSuperAdmin, logoutSuperAdmin } = useAuth();
+  const { user, profile, loading, isSuperAdmin, logout, refreshProfile } = useAuth();
   
   // Connect to the Admin global state manager context
   const {
@@ -68,60 +68,59 @@ export default function Admin() {
     setSearchParams({ tab: tabId });
   };
 
-  // Super Admin Local Authentication State & Handlers
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return sessionStorage.getItem('gma-super-admin-authenticated') === 'true' || 
-           (user && user.email === 'simao@neurogrowthlabs.co.za');
-  });
-
-  useEffect(() => {
-    if (user && user.email === 'simao@neurogrowthlabs.co.za') {
-      setIsAuthenticated(true);
-    } else if (!user && sessionStorage.getItem('gma-super-admin-authenticated') !== 'true') {
-      setIsAuthenticated(false);
-    }
-  }, [user]);
-
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [authErrorAlert, setAuthErrorAlert] = useState('');
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthErrorAlert('');
     setIsSubmitting(true);
 
-    // Secure authentication matching for Super Admin
-    setTimeout(() => {
-      if (loginEmail === 'simao@neurogrowthlabs.co.za' && loginPassword === 'GoldenMindsAfrica') {
-        sessionStorage.setItem('gma-super-admin-authenticated', 'true');
-        setIsAuthenticated(true);
-        if (loginSuperAdmin) {
-          loginSuperAdmin();
-        }
-        toast.success('Access Granted. Super Admin command deck online.', {
-          id: 'admin-login-success'
-        });
-        logAdminAction('Authenticated super admin panel credentials', 'simao@neurogrowthlabs.co.za', 'Security');
-      } else {
-        setAuthErrorAlert('Invalid terminal handshake. Access Denied.');
-        toast.error('Authentication Failed. Access credentials mismatch.');
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: loginEmail.trim(),
+        password: loginPassword,
+      });
+      if (error || !data.user) {
+        setAuthErrorAlert(error?.message || 'Invalid credentials. Access denied.');
+        toast.error('Sign-in failed. Please check your credentials.');
+        return;
       }
+
+      const { data: roleRow, error: roleError } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', data.user.id)
+        .maybeSingle();
+
+      if (roleError || roleRow?.role !== 'admin') {
+        await supabase.auth.signOut();
+        setAuthErrorAlert('This account does not have administrator permissions.');
+        toast.error('Administrator role required.');
+        return;
+      }
+
+      await refreshProfile();
+      setLoginPassword('');
+      toast.success('Signed in to the administration console.', {
+        id: 'admin-login-success',
+      });
+      logAdminAction('Authenticated administrator session', data.user.email || data.user.id, 'Security');
+    } catch (err: any) {
+      setAuthErrorAlert(err?.message || 'Unable to verify credentials.');
+      toast.error('Authentication error.');
+    } finally {
       setIsSubmitting(false);
-    }, 600);
+    }
   };
 
-  const handleLogout = () => {
-    sessionStorage.removeItem('gma-super-admin-authenticated');
-    sessionStorage.removeItem('gma-super-admin-redirected');
-    setIsAuthenticated(false);
-    if (logoutSuperAdmin) {
-      logoutSuperAdmin();
-    }
+  const handleLogout = async () => {
     setLoginPassword('');
-    toast.info('Super Admin environment disconnected safely.');
+    await logout();
+    toast.info('Signed out safely.');
     navigate('/', { replace: true });
   };
 
@@ -512,7 +511,15 @@ DIAGNOSIS RESULT: ${
     return matchType;
   });
 
-  if (!isAuthenticated) {
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-50 dark:bg-[#0a0a0c] flex items-center justify-center p-4">
+        <Loader2 className="w-8 h-8 animate-spin text-[#cca568]" />
+      </div>
+    );
+  }
+
+  if (!isSuperAdmin) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-[#0a0a0c] flex items-center justify-center p-4">
         <div className="max-w-md w-full p-8 bg-white dark:bg-[#121212] border border-gray-100 dark:border-gray-800 rounded-3xl shadow-xl relative overflow-hidden">
@@ -521,10 +528,10 @@ DIAGNOSIS RESULT: ${
 
           <div className="text-center mb-8 relative z-10">
             <div className="w-16 h-16 bg-amber-500/10 text-[#cca568] rounded-2xl flex items-center justify-center border border-[#cca568]/20 mx-auto mb-4 relative shadow-sm">
-              <Lock className="w-8 h-8 animate-pulse text-[#cca568]" />
+              <Lock className="w-8 h-8 text-[#cca568]" />
             </div>
-            <span className="text-[10px] uppercase font-bold tracking-widest text-[#cca568] font-mono">Restricted Deck Keyhole</span>
-            <h1 className="text-2xl font-serif font-bold text-gray-900 dark:text-white mt-1">Super Admin Gate</h1>
+            <span className="text-[10px] uppercase font-bold tracking-widest text-[#cca568] font-mono">Restricted Console</span>
+            <h1 className="text-2xl font-serif font-bold text-gray-900 dark:text-white mt-1">Administrator Sign In</h1>
             <p className="text-xs text-gray-400 mt-2">Golden Minds Pan-African Fellowship Network control console</p>
           </div>
 
@@ -543,7 +550,7 @@ DIAGNOSIS RESULT: ${
                 <input 
                   type="email" 
                   required
-                  placeholder="simao@neurogrowthlabs.co.za"
+                  placeholder="admin@goldenmindsafrica.co.za"
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50 focus:outline-none focus:ring-2 focus:ring-[#cca568]/50 text-sm"
@@ -728,9 +735,8 @@ DIAGNOSIS RESULT: ${
 
             <button
               onClick={() => {
-                sessionStorage.setItem('gma-super-admin-redirected', 'true');
                 sessionStorage.setItem('gma_portal_active', 'true');
-                navigate('/', { replace: true });
+                navigate('/dashboard', { replace: true });
               }}
               className="flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-xs text-[#5b5b40] dark:text-[#cca568] hover:bg-[#5b5b40]/10 dark:hover:bg-[#cca568]/10 transition-all text-left mt-2 border border-dashed border-[#5b5b40]/20 dark:border-[#cca568]/20 w-full"
             >

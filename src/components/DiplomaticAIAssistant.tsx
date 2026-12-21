@@ -55,7 +55,7 @@ User Inquiry: "${userMsg}"`
       console.error("Advisor error:", err);
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: "Golden Minds Africa Diplomatic Desk is currently updating credentials. For urgent policy inquiries, please contact our secretariat at info@goldenmindsroundtable.co.za or call +27 67 617 1261."
+        content: "Golden Minds Africa Diplomatic Desk is currently updating credentials. For urgent inquiries, please contact our secretariat: protocol@goldenmindsafrica.co.za (Protocol), enquire@goldenmindsafrica.co.za (General Enquiries), chapters@goldenmindsafrica.co.za (Chapters), or partnership@goldenmindsafrica.co.za (Partnerships), or call +27 67 617 1261."
       }]);
     } finally {
       setIsLoading(false);

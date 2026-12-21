@@ -312,6 +312,7 @@ export default function Schedule() {
         <Route path="/events/:eventId" element={renderEventDetails()} />
         <Route path="/ai-assistant/*" element={renderAIAssistant()} />
         <Route path="/lab/:labId" element={<LabSession />} />
+        <Route path="*" element={renderCalendarView()} />
       </Routes>
     </div>
   );
