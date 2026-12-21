@@ -5,6 +5,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import Stripe from 'stripe';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +21,123 @@ const cliPort = portArgIdx !== -1 ? parseInt(process.argv[portArgIdx + 1], 10) :
 const PORT = !isNaN(cliPort)
   ? cliPort
   : (process.env.NODE_ENV === 'production' ? parseInt(process.env.PORT || '3000', 10) : 3000);
+
+const SUPABASE_URL_FOR_WEBHOOK = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
+const SUPABASE_SERVICE_ROLE_KEY_FOR_WEBHOOK = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+
+function getStripeClient(): Stripe | null {
+  const secretKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+  if (!secretKey) return null;
+  return new Stripe(secretKey);
+}
+
+// Stripe Webhook MUST receive the raw unparsed JSON body before express.json()
+app.post(
+  '/api/payments/webhook',
+  express.raw({ type: ['application/json', 'application/*+json'], limit: '2mb' }),
+  async (req: Request, res: Response) => {
+    const stripe = getStripeClient();
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    const serviceKey = (SUPABASE_SERVICE_ROLE_KEY_FOR_WEBHOOK || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    const supabaseUrl = (SUPABASE_URL_FOR_WEBHOOK || process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+
+    if (!stripe || !webhookSecret || !serviceKey || !supabaseUrl) {
+      return res.status(503).json({ error: 'Stripe webhook is not fully configured on the server.' });
+    }
+
+    const signature = req.headers['stripe-signature'];
+    if (typeof signature !== 'string' || !signature) {
+      return res.status(400).json({ error: 'Missing Stripe signature header.' });
+    }
+
+    if (!Buffer.isBuffer(req.body)) {
+      return res.status(400).json({ error: 'Expected raw JSON payload for webhook verification.' });
+    }
+
+    let event: Stripe.Event;
+    try {
+      event = stripe.webhooks.constructEvent(req.body, signature, webhookSecret);
+    } catch (err: any) {
+      console.warn('Stripe webhook signature verification failed:', err?.message || err);
+      return res.status(400).json({ error: 'Invalid webhook signature.' });
+    }
+
+    const adminHeaders = {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    };
+
+    try {
+      if (
+        event.type === 'checkout.session.completed' ||
+        event.type === 'checkout.session.async_payment_succeeded'
+      ) {
+        const session = event.data.object as Stripe.Checkout.Session;
+        if (session.payment_status === 'paid' || event.type === 'checkout.session.async_payment_succeeded') {
+          const paymentIntentId = typeof session.payment_intent === 'string'
+            ? session.payment_intent
+            : session.payment_intent?.id || null;
+
+          const patchRes = await fetch(
+            `${supabaseUrl}/rest/v1/payments?stripe_session_id=eq.${encodeURIComponent(session.id)}`,
+            {
+              method: 'PATCH',
+              headers: adminHeaders,
+              body: JSON.stringify({
+                status: 'completed',
+                stripe_payment_intent_id: paymentIntentId,
+                completed_at: new Date().toISOString(),
+              }),
+            }
+          );
+
+          if (!patchRes.ok) {
+            const errText = await patchRes.text();
+            console.error('Failed to mark Stripe payment completed:', patchRes.status, errText);
+            return res.status(500).json({ error: 'Database update failed.' });
+          }
+        }
+      } else if (event.type === 'checkout.session.expired') {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const patchRes = await fetch(
+          `${supabaseUrl}/rest/v1/payments?stripe_session_id=eq.${encodeURIComponent(session.id)}&status=neq.completed`,
+          {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ status: 'expired' }),
+          }
+        );
+
+        if (!patchRes.ok) {
+          console.error('Failed to mark Stripe payment expired:', patchRes.status);
+          return res.status(500).json({ error: 'Database update failed.' });
+        }
+      } else if (event.type === 'checkout.session.async_payment_failed') {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const patchRes = await fetch(
+          `${supabaseUrl}/rest/v1/payments?stripe_session_id=eq.${encodeURIComponent(session.id)}&status=neq.completed`,
+          {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ status: 'failed' }),
+          }
+        );
+
+        if (!patchRes.ok) {
+          console.error('Failed to mark Stripe payment failed:', patchRes.status);
+          return res.status(500).json({ error: 'Database update failed.' });
+        }
+      }
+
+      return res.json({ received: true });
+    } catch (err) {
+      console.error('Stripe webhook processing error:', err);
+      return res.status(500).json({ error: 'Webhook processing failed.' });
+    }
+  }
+);
 
 // Strict JSON / form body limit to prevent oversized payload abuse
 app.use(express.json({ limit: '256kb' }));
@@ -228,6 +346,7 @@ const generateLimiter = createUserRateLimiter(60_000, 20);
 const streamLimiter = createUserRateLimiter(60_000, 10);
 const liveLimiter = createUserRateLimiter(60_000, 5);
 const attendanceLimiter = createUserRateLimiter(60_000, 10);
+const paymentLimiter = createUserRateLimiter(60_000, 10);
 
 function isAllowedOrigin(originHeader: string | undefined, hostHeader: string | undefined, forwardedHost?: string | string[]): boolean {
   if (!originHeader) return false;
@@ -269,12 +388,37 @@ function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number)
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+function resolveAppBaseUrl(req: Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return `${parsed.protocol}//${parsed.host}`;
+      }
+    } catch {}
+  }
+
+  const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  if (originHeader && isAllowedOrigin(originHeader, req.headers.host, req.headers['x-forwarded-host'])) {
+    try {
+      const parsed = new URL(originHeader);
+      return `${parsed.protocol}//${parsed.host}`;
+    } catch {}
+  }
+
+  const host = req.get('host') || `localhost:${PORT}`;
+  const proto = req.protocol === 'https' || req.protocol === 'http' ? req.protocol : 'https';
+  return `${proto}://${host}`;
+}
+
 // Health check endpoint (minimal metadata only)
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     authConfigured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
   });
 });
 
@@ -502,6 +646,149 @@ app.post(
     } catch (err) {
       console.error('Attendance check-in error:', err);
       return res.status(500).json({ error: 'Unexpected error during check-in.' });
+    }
+  }
+);
+
+// 3b. Authenticated Stripe Checkout Session creation (server-calculated ZAR amounts)
+const ALLOWED_MEMBERSHIP_MONTHS = new Set([1, 3, 6]);
+const MEMBERSHIP_RATE_CENTS_ZAR = 100 * 100; // R100.00/month in cents
+const MIN_DONATION_ZAR = 50;
+const MAX_DONATION_ZAR = 1_000_000;
+
+app.post(
+  '/api/payments/create-checkout-session',
+  requireAuth,
+  (req, res, next) => paymentLimiter.middleware(req, res, next),
+  async (req: AuthedRequest, res: Response) => {
+    const user = req.authUser!;
+    const stripe = getStripeClient();
+
+    if (!stripe) {
+      return res.status(503).json({
+        error: 'Payments are not yet configured. Please set STRIPE_SECRET_KEY on the server.',
+      });
+    }
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      return res.status(503).json({
+        error: 'Payment recording requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the server.',
+      });
+    }
+
+    const body = req.body || {};
+    const paymentType = body.type;
+
+    let amountCents = 0;
+    let months: number | null = null;
+    let reason = '';
+    let note = '';
+    let isAnonymous = false;
+    let productName = '';
+    let productDescription = '';
+
+    if (paymentType === 'membership') {
+      const requestedMonths = Number(body.months);
+      if (!Number.isInteger(requestedMonths) || !ALLOWED_MEMBERSHIP_MONTHS.has(requestedMonths)) {
+        return res.status(400).json({ error: 'Membership duration must be 1, 3, or 6 months.' });
+      }
+      months = requestedMonths;
+      amountCents = requestedMonths * MEMBERSHIP_RATE_CENTS_ZAR;
+      reason = `Monthly Membership Dues (${requestedMonths} ${requestedMonths === 1 ? 'Month' : 'Months'})`;
+      productName = `Golden Minds Africa Membership (${requestedMonths} ${requestedMonths === 1 ? 'Month' : 'Months'})`;
+      productDescription = 'Official fellowship membership dues at R100/month (ZAR).';
+    } else if (paymentType === 'donation') {
+      const rawAmount = Number(body.amountZar);
+      if (!Number.isFinite(rawAmount) || rawAmount < MIN_DONATION_ZAR || rawAmount > MAX_DONATION_ZAR) {
+        return res.status(400).json({
+          error: `Donation amount must be between R${MIN_DONATION_ZAR} and R${MAX_DONATION_ZAR.toLocaleString()}.`,
+        });
+      }
+      const roundedZar = Math.round(rawAmount);
+      amountCents = roundedZar * 100;
+      const rawReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      reason = (rawReason || 'Continental Impact Donation').slice(0, 200);
+      note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
+      isAnonymous = Boolean(body.isAnonymous);
+      productName = `Golden Minds Africa Donation — ${reason}`;
+      productDescription = isAnonymous
+        ? 'Anonymous impact contribution (ZAR).'
+        : 'Impact contribution to Golden Minds Africa fellowship initiatives (ZAR).';
+    } else {
+      return res.status(400).json({ error: 'Invalid payment type. Must be "membership" or "donation".' });
+    }
+
+    const baseUrl = resolveAppBaseUrl(req);
+
+    try {
+      const session = await stripe.checkout.sessions.create({
+        mode: 'payment',
+        customer_email: user.email,
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: 'zar',
+              unit_amount: amountCents,
+              product_data: {
+                name: productName,
+                description: productDescription,
+              },
+            },
+          },
+        ],
+        metadata: {
+          user_id: user.id,
+          payment_type: paymentType,
+          months: months !== null ? String(months) : '',
+          reason,
+          is_anonymous: isAnonymous ? 'true' : 'false',
+        },
+        success_url: `${baseUrl}/contributions?payment=success&session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${baseUrl}/contributions?payment=cancelled`,
+      });
+
+      if (!session.url) {
+        return res.status(502).json({ error: 'Stripe did not return a checkout URL.' });
+      }
+
+      // Persist pending transaction strictly server-side using service role
+      const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/payments`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({
+          user_id: user.id,
+          stripe_session_id: session.id,
+          payment_type: paymentType,
+          months,
+          amount_cents: amountCents,
+          currency: 'zar',
+          reason,
+          note,
+          is_anonymous: isAnonymous,
+          status: 'pending',
+        }),
+      });
+
+      if (!insertRes.ok) {
+        const errBody = await insertRes.text();
+        console.error('Failed to record pending payment row:', insertRes.status, errBody);
+        return res.status(502).json({
+          error: 'Could not initialize payment record. Ensure the payments migration has been run.',
+        });
+      }
+
+      return res.status(201).json({
+        url: session.url,
+        sessionId: session.id,
+      });
+    } catch (err: any) {
+      console.error('Stripe checkout session error:', err?.message || err);
+      return res.status(500).json({ error: 'Unable to start Stripe checkout session.' });
     }
   }
 );

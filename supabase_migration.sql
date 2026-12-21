@@ -135,7 +135,28 @@ BEGIN
   END IF;
 END $$;
 
--- 6. Enable RLS on all tables and DROP all legacy open policies
+-- 6. Create payments table for server-verified Stripe Checkout transactions
+CREATE TABLE IF NOT EXISTS public.payments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  stripe_session_id TEXT NOT NULL UNIQUE,
+  stripe_payment_intent_id TEXT,
+  payment_type TEXT NOT NULL CHECK (payment_type IN ('membership', 'donation')),
+  months INTEGER CHECK (months IS NULL OR months IN (1, 3, 6)),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  currency TEXT NOT NULL DEFAULT 'zar' CHECK (currency = 'zar'),
+  reason TEXT NOT NULL DEFAULT '',
+  note TEXT DEFAULT '',
+  is_anonymous BOOLEAN NOT NULL DEFAULT FALSE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'failed', 'expired')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_payments_user ON public.payments(user_id);
+CREATE INDEX IF NOT EXISTS idx_payments_created_at ON public.payments(created_at DESC);
+
+-- 7. Enable RLS on all tables and DROP all legacy open policies
 DO $$
 DECLARE
   pol RECORD;
@@ -144,7 +165,7 @@ BEGIN
     SELECT schemaname, tablename, policyname
     FROM pg_policies
     WHERE schemaname = 'public'
-      AND tablename IN ('profiles', 'debates', 'sessions', 'attendance', 'posts', 'likes', 'ai_notes', 'admin_state', 'subscribers')
+      AND tablename IN ('profiles', 'debates', 'sessions', 'attendance', 'posts', 'likes', 'ai_notes', 'admin_state', 'subscribers', 'payments')
   LOOP
     EXECUTE format('DROP POLICY IF EXISTS %I ON %I.%I', pol.policyname, pol.schemaname, pol.tablename);
   END LOOP;
@@ -159,6 +180,7 @@ ALTER TABLE public.likes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ai_notes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.admin_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.subscribers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 
 -- Profiles
 CREATE POLICY "Authenticated users can view profiles"
@@ -277,7 +299,12 @@ ON public.subscribers FOR SELECT TO authenticated USING (public.is_admin());
 CREATE POLICY "Only admins can delete subscribers"
 ON public.subscribers FOR DELETE TO authenticated USING (public.is_admin());
 
--- 7. Realtime publication updates
+-- Payments (writes happen strictly server-side via Stripe webhook & service role)
+CREATE POLICY "Users can view own payments or admin"
+ON public.payments FOR SELECT TO authenticated
+USING (auth.uid() = user_id OR public.is_admin());
+
+-- 8. Realtime publication updates
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
@@ -287,6 +314,10 @@ BEGIN
     END;
     BEGIN
       ALTER PUBLICATION supabase_realtime ADD TABLE public.sessions;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END;
+    BEGIN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.payments;
     EXCEPTION WHEN duplicate_object THEN NULL;
     END;
   END IF;
