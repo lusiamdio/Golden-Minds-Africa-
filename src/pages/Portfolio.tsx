@@ -198,7 +198,7 @@ This policy review advocates for localized algorithmic frameworks. Current mains
       doc.setFontSize(10.5);
       doc.setTextColor(110, 110, 110);
       doc.text(`Fellowship Register ID: ${user?.id ? user.id.toUpperCase().slice(0, 12) : 'GMA-STUDENT'}`, 15, 66);
-      doc.text(`Email Contact Key: ${user?.email || 'fellow@goldenmindsafrica.org'}`, 15, 72);
+      doc.text(`Email Contact: ${user?.email || 'Not provided'}`, 15, 72);
       doc.text(`Academic Level Status: Level ${Math.floor((profile?.participation_score || 0) / 50) + 1} Fellow Athlete`, 15, 78);
 
       // Horizontal separator line

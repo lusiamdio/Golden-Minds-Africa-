@@ -1,0 +1,16 @@
+{
+  "name": "Golden Minds Africa Fellowship App",
+  "short_name": "Golden Minds",
+  "description": "Pan-African leadership website and fellowship platform for policy research, academies, and governance hubs.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

@@ -158,9 +158,8 @@ export default function LectureRoom() {
       channel: "Virtual Room: " + room.name
     });
     
-    // Alert SMTP deployment notification
     import('sonner').then(({ toast }) => {
-      toast.success("Incident Report dispatched! SMTP alert sent to report@goldenmindsafrica.org in real-time.");
+      toast.success('Incident report logged for administrator review. You can also email protocol@goldenmindsafrica.co.za directly.');
     });
     
     setReportText('');
@@ -866,7 +865,7 @@ export default function LectureRoom() {
                       Conduct Complaint
                     </h3>
                     <p className="text-xs text-gray-400">
-                      Dispatched directly to <span className="text-[#cca568] font-semibold">report@goldenmindsafrica.org</span>
+                      Logged for review · Urgent matters: <a href="mailto:protocol@goldenmindsafrica.co.za" className="text-[#cca568] font-semibold hover:underline">protocol@goldenmindsafrica.co.za</a>
                     </p>
                   </div>
 

@@ -2024,7 +2024,7 @@ DIAGNOSIS RESULT: ${
                         Code of Conduct & Incident Desk
                       </h2>
                       <p className="text-gray-500 text-xs mt-1">
-                        Respond in real time to anonymous and signed complaints submitted on the fellowship network to report@goldenmindsafrica.org.
+                        Review and respond to conduct complaints submitted on the fellowship network or sent to protocol@goldenmindsafrica.co.za.
                       </p>
                     </div>
                   </div>

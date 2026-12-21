@@ -584,7 +584,7 @@ export default function Layout() {
           
           <div className="bg-black/50 p-4 rounded-2xl border border-white/5 text-xs text-gray-400 leading-snug space-y-1">
             <p className="font-semibold text-gray-200">REASON: Policy Breach / Administrative Review</p>
-            <p><strong>APPEALS OFFICE:</strong> report@goldenmindsafrica.org</p>
+            <p><strong>APPEALS OFFICE:</strong> protocol@goldenmindsafrica.co.za</p>
           </div>
 
           <button 

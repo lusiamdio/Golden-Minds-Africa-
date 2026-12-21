@@ -35,22 +35,7 @@ export default function Dashboard() {
         console.error(e);
       }
     } else {
-      // Generate some initial random/mock engagement
-      const today = new Date();
-      for (let i = 29; i >= 0; i--) {
-        const d = new Date();
-        d.setDate(today.getDate() - i);
-        const dateString = d.toISOString().split('T')[0];
-        // mock random active days
-        if (i % 3 === 0) {
-          sessionsMap[dateString] = Math.floor(Math.random() * 45) + 15;
-        } else if (i % 7 === 1) {
-          sessionsMap[dateString] = Math.floor(Math.random() * 20) + 5;
-        } else {
-          sessionsMap[dateString] = 0;
-        }
-      }
-      localStorage.setItem('gma_study_sessions', JSON.stringify(sessionsMap));
+      sessionsMap = {};
     }
 
     const today = new Date();

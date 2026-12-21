@@ -59,16 +59,16 @@ export default function Profile() {
   const [editForm, setEditForm] = useState({
     name: profile?.name || '',
     headline: profile?.headline || '',
-    country: profile?.country || 'Rwanda',
-    city: profile?.city || 'Kigali',
-    organization: profile?.organization || 'Golden Minds Africa Fellowship',
-    cohort: profile?.cohort || 'Cohort 4 - 2026/2027',
+    country: profile?.country || '',
+    city: profile?.city || '',
+    organization: profile?.organization || '',
+    cohort: profile?.cohort || '',
     bio: profile?.bio || '',
-    phone: profile?.phone || '+250 788 123 456',
-    website: profile?.website || 'https://goldenmindsafrica.org',
-    linkedinUrl: profile?.linkedinUrl || 'https://linkedin.com/in/goldenminds-fellow',
-    twitterUrl: profile?.twitterUrl || 'https://twitter.com/gma_fellow',
-    leadershipTrack: profile?.leadershipTrack || 'Strategic Practitioner'
+    phone: profile?.phone || '',
+    website: profile?.website || '',
+    linkedinUrl: profile?.linkedinUrl || '',
+    twitterUrl: profile?.twitterUrl || '',
+    leadershipTrack: profile?.leadershipTrack || ''
   });
 
   // Experience Form
@@ -110,16 +110,16 @@ export default function Profile() {
     setEditForm({
       name: profile?.name || '',
       headline: profile?.headline || '',
-      country: profile?.country || 'Rwanda',
-      city: profile?.city || 'Kigali',
-      organization: profile?.organization || 'Golden Minds Africa Fellowship',
-      cohort: profile?.cohort || 'Cohort 4 - 2026/2027',
+      country: profile?.country || '',
+      city: profile?.city || '',
+      organization: profile?.organization || '',
+      cohort: profile?.cohort || '',
       bio: profile?.bio || '',
-      phone: profile?.phone || '+250 788 123 456',
-      website: profile?.website || 'https://goldenmindsafrica.org',
-      linkedinUrl: profile?.linkedinUrl || 'https://linkedin.com/in/goldenminds-fellow',
-      twitterUrl: profile?.twitterUrl || 'https://twitter.com/gma_fellow',
-      leadershipTrack: profile?.leadershipTrack || 'Strategic Practitioner'
+      phone: profile?.phone || '',
+      website: profile?.website || '',
+      linkedinUrl: profile?.linkedinUrl || '',
+      twitterUrl: profile?.twitterUrl || '',
+      leadershipTrack: profile?.leadershipTrack || ''
     });
     setIsEditProfileOpen(true);
   };
@@ -756,7 +756,7 @@ export default function Profile() {
               <Edit3 className="w-3.5 h-3.5 text-gray-400" />
             </div>
             <p className="text-xs text-gray-500 font-mono break-all bg-gray-50 dark:bg-[#121f18] p-2.5 rounded-lg border border-gray-200 dark:border-[#1f372a]">
-              goldenmindsafrica.org/fellow/{profile?.name?.toLowerCase().replace(/\s+/g, '-') || 'fellow'}
+              goldenmindsafrica.co.za/fellow/{profile?.name?.toLowerCase().replace(/\s+/g, '-') || 'fellow'}
             </p>
             <button
               onClick={handleShareProfile}
@@ -1157,7 +1157,7 @@ export default function Profile() {
                 <Mail className="w-4 h-4 text-[#d4af37] shrink-0" />
                 <div>
                   <span className="text-gray-400 block text-[10px]">Email</span>
-                  <span className="font-medium text-gray-900 dark:text-white break-all">{profile?.email || 'fellow@goldenmindsafrica.org'}</span>
+                  <span className="font-medium text-gray-900 dark:text-white break-all">{profile?.email || 'Not provided'}</span>
                 </div>
               </div>
 
@@ -1165,7 +1165,7 @@ export default function Profile() {
                 <Phone className="w-4 h-4 text-[#d4af37] shrink-0" />
                 <div>
                   <span className="text-gray-400 block text-[10px]">Phone / WhatsApp</span>
-                  <span className="font-medium text-gray-900 dark:text-white">{profile?.phone || '+250 788 123 456'}</span>
+                  <span className="font-medium text-gray-900 dark:text-white">{profile?.phone || 'Not provided'}</span>
                 </div>
               </div>
 
@@ -1173,9 +1173,13 @@ export default function Profile() {
                 <Linkedin className="w-4 h-4 text-[#d4af37] shrink-0" />
                 <div>
                   <span className="text-gray-400 block text-[10px]">LinkedIn Dossier</span>
-                  <a href={profile?.linkedinUrl || '#'} target="_blank" rel="noreferrer" className="text-[#d4af37] hover:underline font-medium break-all">
-                    {profile?.linkedinUrl || 'linkedin.com/in/goldenminds-fellow'}
-                  </a>
+                  {profile?.linkedinUrl ? (
+                    <a href={profile.linkedinUrl} target="_blank" rel="noreferrer" className="text-[#d4af37] hover:underline font-medium break-all">
+                      {profile.linkedinUrl}
+                    </a>
+                  ) : (
+                    <span className="font-medium text-gray-500">Not provided</span>
+                  )}
                 </div>
               </div>
 
@@ -1183,8 +1187,8 @@ export default function Profile() {
                 <Globe className="w-4 h-4 text-[#d4af37] shrink-0" />
                 <div>
                   <span className="text-gray-400 block text-[10px]">Institutional Website</span>
-                  <a href={profile?.website || 'https://goldenmindsafrica.org'} target="_blank" rel="noreferrer" className="text-[#d4af37] hover:underline font-medium break-all">
-                    {profile?.website || 'goldenmindsafrica.org'}
+                  <a href={profile?.website || 'https://goldenmindsafrica.co.za'} target="_blank" rel="noreferrer" className="text-[#d4af37] hover:underline font-medium break-all">
+                    {profile?.website || 'goldenmindsafrica.co.za'}
                   </a>
                 </div>
               </div>
