@@ -20,7 +20,17 @@ const server = createServer(app);
 // Trust a single reverse proxy hop (e.g. Cloud Run) rather than trusting arbitrary X-Forwarded-Host chains
 app.set('trust proxy', 1);
 
-// Security headers with CSP tailored for Supabase, YouTube embeds, avatars, and Google Fonts
+// Allowlist frame ancestors (supports AI Studio preview iframe; override via FRAME_ANCESTORS env var for standalone production)
+const envFrameAncestors = (process.env.FRAME_ANCESTORS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+const frameAncestorsList =
+  envFrameAncestors.length > 0
+    ? envFrameAncestors
+    : ["'self'", 'https://aistudio.google.com', 'https://*.google.com', 'https://*.googleusercontent.com', 'https://*.run.app'];
+
+// Security headers with CSP tailored for Supabase, YouTube embeds, avatars, Google Fonts, and preview framing
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -32,12 +42,18 @@ app.use(
         imgSrc: ["'self'", 'data:', 'blob:', 'https://*.supabase.co', 'https://ui-avatars.com', 'https://images.unsplash.com', 'https://*.ytimg.com', 'https://i.ytimg.com', 'https://lh3.googleusercontent.com'],
         connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://api.stripe.com', 'https://api.deepseek.com', 'wss:', 'ws:'],
         frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com', 'https://checkout.stripe.com'],
+        frameAncestors: frameAncestorsList,
         mediaSrc: ["'self'", 'blob:', 'data:'],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
+        upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
       },
     },
+    // Disabled in favor of CSP frame-ancestors so preview iframes are not blocked by SAMEORIGIN
+    frameguard: false,
     crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
     hsts: process.env.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
