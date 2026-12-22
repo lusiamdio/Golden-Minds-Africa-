@@ -1,7 +1,9 @@
 /**
  * Real-Time Fellowship Sync & Content Ecosystem Hub
- * Ensures fellow progress and fellow-published content sync across the platform in real time.
+ * Backed directly by Supabase (public.posts, public.likes) with BroadcastChannel multi-tab sync.
+ * Zero mock seed data.
  */
+import { supabase, isSupabaseConfigured } from './supabase';
 
 export interface RealtimePost {
   id: string;
@@ -33,54 +35,20 @@ export interface FellowProgressEvent {
 type RealtimeListener = (event: { type: string; payload: any }) => void;
 
 const CHANNEL_NAME = 'gma_fellowship_realtime_channel';
-const STORAGE_POSTS_KEY = 'gma_fellow_ecosystem_posts';
-const STORAGE_PROGRESS_KEY = 'gma_fellows_progress';
 
-const DEFAULT_POSTS: RealtimePost[] = [
-  {
-    id: 'post-init-1',
-    type: 'article',
-    author: 'Amina Mensah',
-    authorCountry: 'Ghana',
-    title: 'Designing Resilient Payment Rail Protocols for AfCFTA Cross-Border Trade',
-    summary: 'A comprehensive institutional analysis into reducing dollar dependency across regional economic communities using local currency settlement networks.',
-    likes: 42,
-    comments: 11,
-    tags: ['AfCFTA', 'Trade Policy', 'Financial Sovereignty'],
-    time: '2 hours ago',
-    createdAt: Date.now() - 7200000
-  },
-  {
-    id: 'post-init-2',
-    type: 'debate',
-    author: 'Ousmane Diallo',
-    authorCountry: 'Senegal',
-    title: 'Sovereign AI Compute Infrastructure: State-Led vs Private Cloud Consortia',
-    summary: 'Debating whether African nations should construct state-managed sovereign GPU datacenters or leverage private cloud public-private partnerships.',
-    likes: 38,
-    comments: 19,
-    tags: ['AI Governance', 'Technology', 'Debate'],
-    time: '4 hours ago',
-    createdAt: Date.now() - 14400000
-  },
-  {
-    id: 'post-init-3',
-    type: 'podcast',
-    author: 'Naledi Mandela',
-    authorCountry: 'South Africa',
-    title: 'Diplomatic Dialogue: Critical Mineral Value Addition in SADC',
-    summary: 'Executive conversation examining regional export bans on raw lithium and cobalt to force domestic processing and battery manufacturing hubs.',
-    likes: 56,
-    comments: 8,
-    tags: ['Energy Transition', 'Geopolitics', 'SADC'],
-    time: 'Yesterday',
-    createdAt: Date.now() - 86400000
-  }
-];
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return 'Just now';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
 
 class FellowshipRealtimeHub {
   private channel: BroadcastChannel | null = null;
   private listeners: Set<RealtimeListener> = new Set();
+  private cachedPosts: RealtimePost[] = [];
 
   constructor() {
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
@@ -89,79 +57,139 @@ class FellowshipRealtimeHub {
         this.channel.onmessage = (event) => {
           this.handleIncoming(event.data);
         };
-      } catch (err) {
-        console.warn('[Realtime] BroadcastChannel unavailable, using storage events');
+      } catch {
+        // BroadcastChannel optional
       }
-
-      window.addEventListener('storage', (e) => {
-        if (e.key === STORAGE_POSTS_KEY && e.newValue) {
-          try {
-            const updated = JSON.parse(e.newValue);
-            this.notify({ type: 'POSTS_UPDATED', payload: updated });
-          } catch {
-            // Ignore parse errors
-          }
-        }
-      });
     }
   }
 
   public getPosts(): RealtimePost[] {
-    if (typeof window === 'undefined') return DEFAULT_POSTS;
+    return this.cachedPosts;
+  }
+
+  public async fetchPosts(): Promise<RealtimePost[]> {
+    if (!isSupabaseConfigured) {
+      this.cachedPosts = [];
+      return [];
+    }
+
     try {
-      const stored = localStorage.getItem(STORAGE_POSTS_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      const [{ data: posts, error }, { data: likes }] = await Promise.all([
+        supabase
+          .from('posts')
+          .select('id, author_id, title, content, tags, type, created_at, profiles:author_id(full_name, avatar_url)')
+          .neq('type', 'admin_state')
+          .order('created_at', { ascending: false })
+          .limit(100),
+        supabase.from('likes').select('post_id, user_id'),
+      ]);
+
+      if (error || !posts) {
+        if (error) console.warn('[Realtime] Failed to fetch posts:', error.message);
+        return this.cachedPosts;
       }
-      localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(DEFAULT_POSTS));
-      return DEFAULT_POSTS;
-    } catch {
-      return DEFAULT_POSTS;
+
+      const likesByPost = new Map<string, string[]>();
+      (likes || []).forEach((l: any) => {
+        const list = likesByPost.get(l.post_id) || [];
+        list.push(l.user_id);
+        likesByPost.set(l.post_id, list);
+      });
+
+      const mapped: RealtimePost[] = posts.map((row: any) => {
+        const likedBy = likesByPost.get(row.id) || [];
+        const allowedTypes = ['article', 'podcast', 'video', 'debate', 'community_post'];
+        const normalizedType = allowedTypes.includes(row.type) ? row.type : 'article';
+        return {
+          id: row.id,
+          type: normalizedType,
+          author: row.profiles?.full_name || 'Fellow',
+          authorAvatar: row.profiles?.avatar_url || '',
+          title: row.title,
+          summary: row.content,
+          likes: likedBy.length,
+          comments: 0,
+          tags: Array.isArray(row.tags) ? row.tags : [],
+          time: formatRelativeTime(row.created_at),
+          likedBy,
+          createdAt: new Date(row.created_at).getTime(),
+        };
+      });
+
+      this.cachedPosts = mapped;
+      this.notify({ type: 'POSTS_UPDATED', payload: mapped });
+      return mapped;
+    } catch (err) {
+      console.warn('[Realtime] Exception loading posts:', err);
+      return this.cachedPosts;
     }
   }
 
   public publishPost(post: Omit<RealtimePost, 'id' | 'likes' | 'comments' | 'time' | 'createdAt'>): RealtimePost {
     const newPost: RealtimePost = {
       ...post,
-      id: `post-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: `pending-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       likes: 0,
       comments: 0,
       time: 'Just now',
       likedBy: [],
-      createdAt: Date.now()
+      createdAt: Date.now(),
     };
 
-    const currentPosts = this.getPosts();
-    const updated = [newPost, ...currentPosts];
-
-    try {
-      localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(updated));
-    } catch (err) {
-      console.warn('[Realtime] Could not persist to localStorage:', err);
-    }
-
-    // Broadcast to other tabs & windows
+    this.cachedPosts = [newPost, ...this.cachedPosts];
     this.broadcast({ type: 'NEW_POST', payload: newPost });
-
-    // Notify local listeners
     this.notify({ type: 'NEW_POST', payload: newPost });
 
-    // Dispatch custom event for AdminStateContext & global ecosystem
+    if (isSupabaseConfigured) {
+      (async () => {
+        try {
+          const { data: authData } = await supabase.auth.getUser();
+          const authorId = authData?.user?.id;
+          if (!authorId) return;
+
+          const { data: inserted, error } = await supabase
+            .from('posts')
+            .insert({
+              author_id: authorId,
+              title: post.title,
+              content: post.summary,
+              tags: post.tags || [],
+              type: post.type,
+            })
+            .select('id, created_at')
+            .single();
+
+          if (error) {
+            console.warn('[Realtime] Could not persist post to Supabase:', error.message);
+            return;
+          }
+
+          if (inserted?.id) {
+            this.cachedPosts = this.cachedPosts.map((p) =>
+              p.id === newPost.id ? { ...p, id: inserted.id, createdAt: new Date(inserted.created_at).getTime() } : p
+            );
+            this.notify({ type: 'POSTS_UPDATED', payload: this.cachedPosts });
+          }
+        } catch (err) {
+          console.warn('[Realtime] Exception publishing post:', err);
+        }
+      })();
+    }
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('gma_realtime_fellow_content', {
           detail: {
             id: newPost.id,
             fellowName: newPost.author,
-            fellowEmail: newPost.authorEmail || 'fellow@goldenminds.africa',
+            fellowEmail: newPost.authorEmail || '',
             contentType: newPost.type === 'article' ? 'Forum Post' : 'Portfolio Showcase',
             title: newPost.title,
             excerpt: newPost.summary,
             timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
             status: 'Active',
-            track: newPost.tags[0] || 'Leadership'
-          }
+            track: newPost.tags[0] || 'Leadership',
+          },
         })
       );
     }
@@ -170,25 +198,35 @@ class FellowshipRealtimeHub {
   }
 
   public toggleLike(postId: string, userId: string = 'current-fellow'): { likes: number; liked: boolean } {
-    const posts = this.getPosts();
     let result = { likes: 0, liked: false };
 
-    const updated = posts.map((p) => {
+    this.cachedPosts = this.cachedPosts.map((p) => {
       if (p.id === postId) {
         const likedBy = p.likedBy || [];
         const isLiked = likedBy.includes(userId);
-        let newLikedBy = isLiked ? likedBy.filter((id) => id !== userId) : [...likedBy, userId];
-        let newLikes = isLiked ? Math.max(0, p.likes - 1) : p.likes + 1;
+        const newLikedBy = isLiked ? likedBy.filter((id) => id !== userId) : [...likedBy, userId];
+        const newLikes = isLiked ? Math.max(0, p.likes - 1) : p.likes + 1;
         result = { likes: newLikes, liked: !isLiked };
         return { ...p, likes: newLikes, likedBy: newLikedBy };
       }
       return p;
     });
 
-    try {
-      localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(updated));
-    } catch {
-      // Storage error fallback
+    if (isSupabaseConfigured && !postId.startsWith('pending-')) {
+      (async () => {
+        try {
+          const { data: authData } = await supabase.auth.getUser();
+          const uid = authData?.user?.id;
+          if (!uid) return;
+          if (result.liked) {
+            await supabase.from('likes').insert({ post_id: postId, user_id: uid });
+          } else {
+            await supabase.from('likes').delete().eq('post_id', postId).eq('user_id', uid);
+          }
+        } catch (err) {
+          console.warn('[Realtime] Like sync notice:', err);
+        }
+      })();
     }
 
     this.broadcast({ type: 'POST_LIKED', payload: { postId, ...result } });
@@ -197,28 +235,8 @@ class FellowshipRealtimeHub {
   }
 
   public broadcastProgress(event: FellowProgressEvent) {
-    let list: FellowProgressEvent[] = [];
-    try {
-      const stored = localStorage.getItem(STORAGE_PROGRESS_KEY);
-      if (stored) list = JSON.parse(stored);
-    } catch {
-      list = [];
-    }
-    list = [event, ...list].slice(0, 50);
-    try {
-      localStorage.setItem(STORAGE_PROGRESS_KEY, JSON.stringify(list));
-    } catch {}
-
     this.broadcast({ type: 'FELLOW_PROGRESS', payload: event });
     this.notify({ type: 'FELLOW_PROGRESS', payload: event });
-  }
-
-  public getRecentProgress(): FellowProgressEvent[] {
-    try {
-      const stored = localStorage.getItem(STORAGE_PROGRESS_KEY);
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return [];
   }
 
   public subscribe(listener: RealtimeListener): () => void {
@@ -232,8 +250,8 @@ class FellowshipRealtimeHub {
     if (this.channel) {
       try {
         this.channel.postMessage(data);
-      } catch (err) {
-        console.warn('[Realtime] broadcast error:', err);
+      } catch {
+        // Ignore broadcast errors
       }
     }
   }

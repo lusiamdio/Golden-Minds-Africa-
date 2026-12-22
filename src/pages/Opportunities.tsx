@@ -5,7 +5,7 @@ import { Briefcase, GraduationCap, DollarSign, Mic, Award, Compass, ExternalLink
 import Markdown from 'react-markdown';
 import { ai } from '../lib/gemini';
 
-const MOCK_OPPORTUNITIES = [];
+const OPPORTUNITIES_LIST = [];
 
 
 function OpportunitiesMain() {
@@ -36,7 +36,7 @@ function OpportunitiesMain() {
     }
   };
 
-  const filteredOpportunities = MOCK_OPPORTUNITIES.filter(opp => {
+  const filteredOpportunities = OPPORTUNITIES_LIST.filter(opp => {
     const matchesTab = activeTab === 'all' || opp.type === activeTab;
     const matchesSearch = opp.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
                           opp.org.toLowerCase().includes(searchQuery.toLowerCase());

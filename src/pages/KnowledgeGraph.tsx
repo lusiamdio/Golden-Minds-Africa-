@@ -4,10 +4,10 @@ import { Network, ArrowLeft, ZoomIn, ZoomOut, Maximize, Search, Filter } from 'l
 import { useNavigate } from 'react-router-dom';
 
 // Mock data for the graph
-const MOCK_NODES = [];
+const GRAPH_NODES = [];
 
 
-const MOCK_LINKS = [];
+const GRAPH_LINKS = [];
 
 
 export default function KnowledgeGraph() {
@@ -28,7 +28,7 @@ export default function KnowledgeGraph() {
     let height = canvas.height = canvas.offsetHeight;
 
     // Initialize node positions randomly
-    const nodes = MOCK_NODES.map(node => ({
+    const nodes = GRAPH_NODES.map(node => ({
       ...node,
       x: Math.random() * width,
       y: Math.random() * height,
@@ -36,7 +36,7 @@ export default function KnowledgeGraph() {
       vy: 0
     }));
 
-    const links = MOCK_LINKS.map(link => ({
+    const links = GRAPH_LINKS.map(link => ({
       ...link,
       sourceNode: nodes.find(n => n.id === link.source),
       targetNode: nodes.find(n => n.id === link.target)
@@ -270,7 +270,7 @@ export default function KnowledgeGraph() {
                   <h4 className="font-bold text-sm sm:text-base text-purple-900 mb-1">{hoveredNode.label}</h4>
                   <p className="text-[10px] sm:text-xs text-purple-700 mb-2 sm:mb-3">Domain: {['Policy', 'Tech', 'Health', 'Edu', 'Econ'][hoveredNode.group - 1]}</p>
                   <div className="text-[10px] sm:text-xs text-purple-800 font-medium">
-                    {MOCK_LINKS.filter(l => l.source === hoveredNode.id || l.target === hoveredNode.id).length} Connections
+                    {GRAPH_LINKS.filter(l => l.source === hoveredNode.id || l.target === hoveredNode.id).length} Connections
                   </div>
                   <button className="mt-3 sm:mt-4 w-full py-1.5 sm:py-2 bg-white text-purple-700 text-[10px] sm:text-xs font-bold rounded-lg border border-purple-200 hover:bg-purple-100 transition-colors">
                     View Related Resources

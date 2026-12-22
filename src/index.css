@@ -39,13 +39,11 @@ body {
     background: rgba(15, 15, 20, 0.7);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.08);
   }
   .glass-card-gold {
     background: rgba(18, 18, 22, 0.85);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.12);
     box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
   }
   .shadow-gold-glow {
@@ -194,7 +192,7 @@ body {
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply outline-ring/50;
   }
   body {
     @apply bg-background text-foreground;
@@ -202,4 +200,14 @@ body {
   html {
     @apply font-sans scroll-smooth;
   }
+}
+
+/* Remove borderlines across the platform except inside menu bars */
+*:not([data-menu-bar]):not([data-menu-bar] *):not(.animate-spin) {
+  border-color: transparent !important;
+}
+
+hr:not([data-menu-bar] hr) {
+  border-color: transparent !important;
+  background-color: transparent !important;
 }

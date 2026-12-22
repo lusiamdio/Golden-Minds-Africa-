@@ -65,62 +65,14 @@ export default function Ecosystem() {
   const [articleSummaries, setArticleSummaries] = useState<Record<number, string>>({});
   const [loadingSummaries, setLoadingSummaries] = useState<Record<number, boolean>>({});
 
-  const MOCK_DEBATE_ROOMS = [];
-
-
-  const MOCK_COMMUNITIES = [];
-
-
   const fetchFeed = async () => {
-    // 1. Immediately hydrate with cached realtime posts so load is instantaneous
-    const localPosts = fellowshipRealtime.getPosts();
-    if (localPosts.length > 0) {
-      setFeed(localPosts);
-    }
-
-    // 2. Fetch remote posts from Supabase in background
-    try {
-      const { data, error } = await supabase
-        .from('posts')
-        .select(`
-          *,
-          profiles:author_id (full_name),
-          likes (user_id)
-        `)
-        .neq('type', 'admin_state')
-        .order('created_at', { ascending: false });
-        
-      if (!error && data && data.length > 0) {
-        const remoteFormatted = data.map(post => ({
-          id: post.id,
-          type: post.type || 'community_post',
-          author: post.profiles?.full_name || 'Anonymous',
-          title: post.title,
-          summary: post.content,
-          likes: post.likes ? post.likes.length : 0,
-          comments: 0,
-          tags: post.tags || [],
-          time: post.created_at ? new Date(post.created_at).toLocaleDateString() : 'Just now',
-          mediaUrl: null,
-          createdAt: post.created_at ? new Date(post.created_at).getTime() : Date.now()
-        }));
-
-        // Merge keeping local new posts at the top
-        const mergedMap = new Map();
-        localPosts.forEach(p => mergedMap.set(p.id, p));
-        remoteFormatted.forEach(p => {
-          if (!mergedMap.has(p.id)) mergedMap.set(p.id, p);
-        });
-        setFeed(Array.from(mergedMap.values()));
-      }
-    } catch (err) {
-      console.warn("Notice: Using local real-time fellowship posts cache");
-    }
+    const posts = await fellowshipRealtime.fetchPosts();
+    setFeed(posts);
   };
 
   useEffect(() => {
     fetchFeed();
-    setCommunities(MOCK_COMMUNITIES);
+    setCommunities([]);
     
     // Subscribe to real-time publications from other fellows
     const unsubscribe = fellowshipRealtime.subscribe((event) => {
@@ -165,14 +117,14 @@ export default function Ecosystem() {
     const title = composeTitle.trim() || 'Pan-African Governance & Development Insight';
     const content = composeBody.trim() || 'Advancing strategic policy frameworks and multilateral cooperation for African sovereignty.';
     const tags = composeTags ? composeTags.split(',').map(t => t.trim()) : ['Fellowship', 'Policy'];
-    const authorName = profile?.name || user?.displayName || 'Amina Mensah';
+    const authorName = profile?.name || user?.displayName || 'Fellow';
     const authorCountry = profile?.country || 'Pan-Africa';
 
-    // Broadcast across all connected fellow environments in real time!
-    const published = fellowshipRealtime.publishPost({
+    // Publishes to Supabase (public.posts) and broadcasts across tabs
+    fellowshipRealtime.publishPost({
       type: composeType,
       author: authorName,
-      authorEmail: user?.email || 'fellow@goldenminds.africa',
+      authorEmail: user?.email || '',
       authorAvatar: profile?.avatar || undefined,
       authorCountry,
       title,
@@ -180,26 +132,6 @@ export default function Ecosystem() {
       tags,
       mediaUrl: mediaFileUrl
     });
-
-    setFeed(prev => [published, ...prev]);
-
-    // Persist to Supabase only for authenticated users
-    if (user?.id) {
-      try {
-        await supabase
-          .from('posts')
-          .insert([{
-            id: published.id,
-            author_id: user.id,
-            title,
-            content,
-            tags,
-            type: composeType
-          }]);
-      } catch (err) {
-        console.warn('Unable to persist post to database:', err);
-      }
-    }
 
     setIsComposing(false);
     setComposeTitle('');
@@ -303,9 +235,6 @@ export default function Ecosystem() {
       }, 1000);
     }
   };
-
-  const MOCK_FEED = [];
-
 
   const tabs = [
     { id: 'feed', label: 'My Feed', icon: MessageSquare },

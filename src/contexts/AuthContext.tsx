@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { PlatformRole, hasAdminConsoleAccess, hasFullAdminAccess, normalizeRole } from '../lib/adminRoles';
 
 export interface CustomUser {
   id: string; // Supabase Auth UUID
@@ -33,7 +34,7 @@ export interface UserProfile {
   uid: string;
   name: string;
   email: string;
-  role: 'fellow' | 'admin' | 'moderator' | 'student' | 'mentor';
+  role: PlatformRole;
   avatar?: string;
   coverImage?: string;
   headline?: string;
@@ -70,6 +71,8 @@ interface AuthContextType {
   setAccessToken: (token: string | null) => void;
   logout: () => Promise<void>;
   isSuperAdmin: boolean;
+  isAdminStaff: boolean;
+  userRole: PlatformRole;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -82,6 +85,8 @@ const AuthContext = createContext<AuthContextType>({
   setAccessToken: () => {},
   logout: async () => {},
   isSuperAdmin: false,
+  isAdminStaff: false,
+  userRole: 'fellow',
 });
 
 const isUuid = (id?: string | null): boolean => {
@@ -184,7 +189,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (activeUserIdRef.current !== currentUser.id) return;
 
       const supplemental = getStoredSupplementalProfile(currentUser.id);
-      const verifiedRole: UserProfile['role'] = dbData?.role || 'fellow';
+      const verifiedRole: UserProfile['role'] = normalizeRole(dbData?.role);
       setServerRole(dbData?.role || null);
 
       const mergedProfile: UserProfile = {
@@ -422,7 +427,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Strictly derived from an active Supabase session and server-returned profiles.role
-  const isSuperAdmin = Boolean(user && accessToken && serverRole === 'admin');
+  const userRole: PlatformRole = user && accessToken ? normalizeRole(serverRole) : 'fellow';
+  const isSuperAdmin = Boolean(user && accessToken && hasFullAdminAccess(serverRole));
+  const isAdminStaff = Boolean(user && accessToken && hasAdminConsoleAccess(serverRole));
 
   return (
     <AuthContext.Provider
@@ -436,6 +443,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAccessToken,
         logout,
         isSuperAdmin,
+        isAdminStaff,
+        userRole,
       }}
     >
       {children}

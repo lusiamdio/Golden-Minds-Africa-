@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { scanContentAI, reportModerationViolation } from '../lib/moderation';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from './AuthContext';
+import { getRolePermissions, normalizeRole } from '../lib/adminRoles';
 
 // Define TS Interfaces
 export interface SiteConfig {
@@ -199,321 +200,37 @@ const DEFAULT_CONFIG: SiteConfig = {
   maxUploadMB: 25,
 };
 
-const DEFAULT_MENTORS: Mentor[] = [
-  {
-    id: 'men-1',
-    name: 'Dr. Amina Yusuf',
-    role: 'Senior Fellow & Policy Specialist',
-    industry: 'Public Policy Formulation',
-    match: 98,
-    avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&h=150&fit=crop',
-    bio: 'Dr. Amina Yusuf has over 15 years advising West African governments on trade and tech integrations. Recipient of AU Distinguished Policy Award.',
-    slug: 'dr-amina-yusuf',
-    email: 'amina.y@minds.africa'
-  },
-  {
-    id: 'men-2',
-    name: 'Kwame Osei',
-    role: 'Venture Architect & Educator',
-    industry: 'Digital Governance',
-    match: 94,
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&h=150&fit=crop',
-    bio: 'Kwame holds extensive knowledge on incubation centers, blockchain voting structures, and regional technology hubs in Sub-Saharan Africa.',
-    slug: 'kwame-osei',
-    email: 'k.osei@neurogrowthlabs.co.za'
-  },
-  {
-    id: 'men-3',
-    name: 'Sarah Ndlovu',
-    role: 'Macroeconomist & AfCFTA Advocate',
-    industry: 'Pan-African Trade',
-    match: 91,
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop',
-    bio: 'Sarah works deeply with tariff reduction models and financial infrastructure integrations targeting Southern Africa regional development.',
-    slug: 'sarah-ndlovu',
-    email: 'sarah.ndlovu@trade-africa.org'
-  }
-];
-
-const DEFAULT_PUBLICATIONS: Publication[] = [
-  {
-    id: 'pub-1',
-    title: 'A New Dawn for Digital Governance: AI Sovereignty in Africa',
-    type: 'White Paper',
-    content: 'This White Paper presents a comprehensive policy framework for AI Sovereignty in Africa, outlining critical protocols on regional data hosting, local language model training, and localized cloud infrastructures.',
-    author: 'Simao Simas (Super Admin)',
-    track: 'Digital Governance',
-    status: 'Published',
-    date: '2026-06-10',
-    readTime: '12 min read'
-  },
-  {
-    id: 'pub-2',
-    title: 'AfCFTA Tariffs Optimization and Intra-Continental Supply Chains',
-    type: 'Research Paper',
-    content: 'An analytical research studying non-tariff barriers, customs delays, and transport bottlenecks along trans-African highways. Includes deep mathematical projections for policy harmonization.',
-    author: 'Sarah Ndlovu',
-    track: 'Pan-African Trade',
-    status: 'Published',
-    date: '2026-06-05',
-    readTime: '15 min read'
-  },
-  {
-    id: 'pub-3',
-    title: 'Developing Unified Digital Identity Schemes (e-ID) for ECOWAS Regional Commerce',
-    type: 'Report',
-    content: 'This technical report outlines the requirements for biometric e-ID protocols, cross-border token authentications, and privacy integrations in West African digital trade nodes.',
-    author: 'Kwame Osei',
-    track: 'Digital Governance',
-    status: 'Draft',
-    date: '2026-06-12',
-    readTime: '8 min read'
-  }
-];
-
-const DEFAULT_FELLOW_CONTENT: FellowContent[] = [
-  {
-    id: 'fel-c1',
-    fellowName: 'Kofi Boateng',
-    fellowEmail: 'kofi@gmail.com',
-    contentType: 'Forum Post',
-    title: 'Implications of AfCFTA on SME digitisation in Ghana',
-    excerpt: 'How do electronic cargo tracking systems actually benefit individual traders? Here is an breakdown of mobile API integrations for cross-border transit logs.',
-    timestamp: '2026-06-13 12:45',
-    status: 'Active',
-    track: 'Pan-African Trade'
-  },
-  {
-    id: 'fel-c2',
-    fellowName: 'Chioma Onyekachi',
-    fellowEmail: 'chioma.o@gmail.com',
-    contentType: 'Shared Document',
-    title: 'AI Ethics and Governance framework for ECOWAS region v2.pdf',
-    excerpt: 'A comprehensive draft proposal submitting to the ECOWAS Commission for regional technology alignment on ethical automated decision structures.',
-    timestamp: '2026-06-13 11:20',
-    status: 'Approved',
-    track: 'Digital Governance'
-  },
-  {
-    id: 'fel-c3',
-    fellowName: 'Tariq El-Sayed',
-    fellowEmail: 'tariq@gmail.com',
-    contentType: 'Assignment Submission',
-    title: 'Geopolitics: Indian Ocean ports security analysis',
-    excerpt: 'Detailed map study covering maritime choke points, terminal lease contracts, and public diplomacy maneuvers between Eastern Africa ports and international cargo operators.',
-    timestamp: '2026-06-13 09:12',
-    status: 'Active',
-    track: 'Geopolitics'
-  },
-  {
-    id: 'fel-c4',
-    fellowName: 'Fatima Al-Mansoor',
-    fellowEmail: 'fatima.al@gmail.com',
-    contentType: 'Portfolio Showcase',
-    title: 'Decentralized Solar Smart Grids deployment slide deck',
-    excerpt: 'Visual showcase highlighting mini-grid solar installations, community microfinance tracking, and public asset leasing in Northern Malian villages.',
-    timestamp: '2026-06-12 18:40',
-    status: 'Active',
-    track: 'Public Policy Formulation'
-  },
-  {
-    id: 'fel-c5',
-    fellowName: 'Sani Bello',
-    fellowEmail: 'sani.bello@gmail.com',
-    contentType: 'AI Note',
-    title: 'Key Policy Directives on AU Agenda 2063 Chapter 4',
-    excerpt: 'Summarized focus points on resource mobilization and private partnerships captured via Executive Companion during the core research plenary last Tuesday.',
-    timestamp: '2026-06-12 14:15',
-    status: 'Active'
-  }
-];
-
-const DEFAULT_GROWTH_DATA: GrowthChartData[] = [
-  { month: 'Feb', activeFollowers: 94, submittedAssignments: 78, studyHours: 240, sessionsConducted: 42 },
-  { month: 'Mar', activeFollowers: 110, submittedAssignments: 89, studyHours: 320, sessionsConducted: 55 },
-  { month: 'Apr', activeFollowers: 125, submittedAssignments: 95, studyHours: 410, sessionsConducted: 68 },
-  { month: 'May', activeFollowers: 138, submittedAssignments: 112, studyHours: 550, sessionsConducted: 84 },
-  { month: 'Jun', activeFollowers: 154, submittedAssignments: 142, studyHours: 680, sessionsConducted: 102 }
-];
-
-const DEFAULT_MEMBERSHIP_DATA: MembershipChartData[] = [
-  { region: 'West Africa', count: 48, color: '#cca568' },
-  { region: 'East Africa', count: 32, color: '#3b82f6' },
-  { region: 'Southern Africa', count: 28, color: '#10b981' },
-  { region: 'North Africa', count: 18, color: '#8b5cf6' },
-  { region: 'Central & Overseas', count: 12, color: '#f59e0b' }
-];
-
-const DEFAULT_AUDIT_LOGS: AuditLogItem[] = [
-  {
-    id: 'ad-l1',
-    adminName: 'Simao Simas',
-    action: 'Initialized Super Admin Command Center',
-    target: 'Security Guard System Activated',
-    timestamp: '2026-06-13 10:00:15',
-    category: 'Security'
-  },
-  {
-    id: 'ad-l2',
-    adminName: 'Simao Simas',
-    action: 'Approved Fellowship Document "AI Ethics framework ECOWAS"',
-    target: 'fel-c2',
-    timestamp: '2026-06-13 11:32:00',
-    category: 'Moderation'
-  }
-];
-
-const DEFAULT_USERS: UserItem[] = [
-  { id: 'usr-1', name: 'Lusimadio Chidozie', email: 'lusimadio12@gmail.com', role: 'super-admin', status: 'Active', cohort: 'Cohort A', permissions: ['Read', 'Write', 'Delete', 'Super'] },
-  { id: 'usr-2', name: 'Dr. Amina Diallo', email: 'amina.diallo@minds.africa', role: 'mentor', status: 'Active', cohort: 'Cohort A', permissions: ['Read', 'Write'] },
-  { id: 'usr-3', name: 'Kofi Boateng', email: 'kofi@gmail.com', role: 'fellow', status: 'Active', cohort: 'Cohort B', permissions: ['Read'] },
-  { id: 'usr-4', name: 'Chioma Onyekachi', email: 'chioma.o@gmail.com', role: 'fellow', status: 'Active', cohort: 'Cohort A', permissions: ['Read'] },
-  { id: 'usr-5', name: 'Tariq El-Sayed', email: 'tariq@gmail.com', role: 'fellow', status: 'Suspended', cohort: 'Cohort B', permissions: ['Read'] },
-  { id: 'usr-6', name: 'Fatima Al-Mansoor', email: 'fatima.al@gmail.com', role: 'fellow', status: 'Graduated', cohort: 'Cohort A', permissions: ['Read'] },
-];
-
-const DEFAULT_DEBATES: DebateMessage[] = [
-  { id: 'deb-m1', role: 'moderator', content: 'Welcome to the Debate Engine. The motion is: Strongman vs. Democracy: Does economic growth justify limited political freedoms? (Rwanda vs. Nigeria/Ghana). Evaluation criteria covers Logic, Clarity, and Relevance. Let Team A begin.', score: undefined, timestamp: '14:00' }
-];
-
-const DEFAULT_VIRTUAL_ROOMS: VirtualRoom[] = [
-  {
-    id: 'room-alpha',
-    name: 'Lecture Room Alpha',
-    topic: 'Digital Sovereignty & Interoperability Architectures',
-    color: 'bg-emerald-600',
-    maxCapacity: 50,
-    facilitator: 'Dr. Amina Yusuf',
-    status: 'live',
-    participants: [
-      { id: 'p-1', name: 'Kofi Boateng', avatar: '', isMuted: false, isVideoOff: false, role: 'Fellow' },
-      { id: 'p-2', name: 'Chioma Onyekachi', avatar: '', isMuted: true, isVideoOff: false, role: 'Fellow' },
-      { id: 'p-3', name: 'Dr. Amina Yusuf', avatar: '', isMuted: false, isVideoOff: false, role: 'Mentor' }
-    ],
-    messages: [
-      { id: 'rm-1', sender: 'Kofi Boateng', text: 'Should ECOWAS establish a regional cloud network?', time: '14:02' },
-      { id: 'rm-2', sender: 'Dr. Amina Yusuf', text: 'Yes Kofi, that helps prevent third-party geo-routing.', time: '14:03' }
-    ],
-    transcripts: [
-      { id: 'rt-1', speaker: 'Dr. Amina Yusuf', text: 'When we discuss cyber resilience, standardizing e-identity is paramount.', time: '14:01' },
-      { id: 'rt-2', speaker: 'Kofi Boateng', text: 'Does biometric interoperability trigger privacy leaks?', time: '14:02' },
-      { id: 'rt-3', speaker: 'Dr. Amina Yusuf', text: 'Not with local decentralized hash validations.', time: '14:03' }
-    ]
-  },
-  {
-    id: 'room-beta',
-    name: 'Lecture Room Beta',
-    topic: 'AfCFTA Tariffs Optimization & Supply Lines',
-    color: 'bg-orange-600',
-    maxCapacity: 40,
-    facilitator: 'Dr. Amina Diallo',
-    status: 'live',
-    participants: [
-      { id: 'p-4', name: 'Tariq El-Sayed', avatar: '', isMuted: false, isVideoOff: true, role: 'Fellow' },
-      { id: 'p-5', name: 'Fatima Al-Mansoor', avatar: '', isMuted: true, isVideoOff: false, role: 'Fellow' }
-    ],
-    messages: [
-      { id: 'rm-3', sender: 'Tariq El-Sayed', text: 'Will port delays affect trade balances?', time: '13:50' }
-    ],
-    transcripts: [
-      { id: 'rt-4', speaker: 'Tariq El-Sayed', text: 'Our current border clearing times are averaging three days in regional hubs.', time: '13:48' },
-      { id: 'rt-5', speaker: 'Fatima Al-Mansoor', text: 'Automation will compress border clearance to six hours.', time: '13:49' }
-    ]
-  },
-  {
-    id: 'room-gamma',
-    name: 'Collaboration Room Gamma',
-    topic: 'Infrastructure Mini-grid Optimization Research',
-    color: 'bg-purple-600',
-    maxCapacity: 30,
-    facilitator: 'Kwame Osei',
-    status: 'live',
-    participants: [
-      { id: 'p-6', name: 'Sani Bello', avatar: '', isMuted: false, isVideoOff: false, role: 'Fellow' }
-    ],
-    messages: [
-      { id: 'rm-4', sender: 'Sani Bello', text: 'Has anyone finished compiling solar grid slide decks?', time: '12:10' }
-    ],
-    transcripts: [
-      { id: 'rt-6', speaker: 'Sani Bello', text: 'Mini-grid solar is a vital topic for sub-saharan decentralized smart power systems.', time: '12:08' }
-    ]
-  }
-];
-
-const DEFAULT_INCIDENT_REPORTS: IncidentReport[] = [
-  { id: 'rep-1', targetName: 'Tariq El-Sayed', reporterName: 'Kofi Boateng', description: 'Used unprofessional language in the debate room chat regarding policy outcomes.', channel: 'Debate Room', timestamp: '2026-06-13 13:10', status: 'Pending' }
-];
+const DEFAULT_MENTORS: Mentor[] = [];
+const DEFAULT_PUBLICATIONS: Publication[] = [];
+const DEFAULT_FELLOW_CONTENT: FellowContent[] = [];
+const DEFAULT_GROWTH_DATA: GrowthChartData[] = [];
+const DEFAULT_MEMBERSHIP_DATA: MembershipChartData[] = [];
+const DEFAULT_AUDIT_LOGS: AuditLogItem[] = [];
+const DEFAULT_USERS: UserItem[] = [];
+const DEFAULT_DEBATES: DebateMessage[] = [];
+const DEFAULT_VIRTUAL_ROOMS: VirtualRoom[] = [];
+const DEFAULT_INCIDENT_REPORTS: IncidentReport[] = [];
 
 export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isSuperAdmin } = useAuth();
+  const { user, isSuperAdmin, isAdminStaff } = useAuth();
   const hasHydratedFromServerRef = React.useRef(false);
 
-  // Config state
-  const [siteConfig, setSiteConfig] = useState<SiteConfig>(() => {
-    const saved = localStorage.getItem('gma_admin_site_config');
-    return saved ? JSON.parse(saved) : DEFAULT_CONFIG;
-  });
-
-  // Mentors state
-  const [mentors, setMentors] = useState<Mentor[]>(() => {
-    const saved = localStorage.getItem('gma_admin_mentors');
-    return saved ? JSON.parse(saved) : DEFAULT_MENTORS;
-  });
-
-  // Publications state
-  const [publications, setPublications] = useState<Publication[]>(() => {
-    const saved = localStorage.getItem('gma_admin_publications');
-    return saved ? JSON.parse(saved) : DEFAULT_PUBLICATIONS;
-  });
-
-  // Registered fellow shared content state
-  const [fellowContents, setFellowContents] = useState<FellowContent[]>(() => {
-    const saved = localStorage.getItem('gma_admin_fellow_contents');
-    return saved ? JSON.parse(saved) : DEFAULT_FELLOW_CONTENT;
-  });
-
-  // Audit Logs state
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(() => {
-    const saved = localStorage.getItem('gma_admin_audit_logs');
-    return saved ? JSON.parse(saved) : DEFAULT_AUDIT_LOGS;
-  });
-
-  // Chart regional membership state
-  const [membershipData, setMembershipData] = useState<MembershipChartData[]>(() => {
-    const saved = localStorage.getItem('gma_admin_membership_data');
-    return saved ? JSON.parse(saved) : DEFAULT_MEMBERSHIP_DATA;
-  });
-
-  // Chart growth state
-  const [growthData, setGrowthData] = useState<GrowthChartData[]>(() => {
-    const saved = localStorage.getItem('gma_admin_growth_data');
-    return saved ? JSON.parse(saved) : DEFAULT_GROWTH_DATA;
-  });
-
-  // Real-time synced collections states
-  const [users, setUsers] = useState<UserItem[]>(() => {
-    const saved = localStorage.getItem('gma_admin_users');
-    return saved ? JSON.parse(saved) : DEFAULT_USERS;
-  });
-
-  const [debates, setDebates] = useState<DebateMessage[]>(() => {
-    const saved = localStorage.getItem('gma_admin_debates');
-    return saved ? JSON.parse(saved) : DEFAULT_DEBATES;
-  });
-
-  const [virtualRooms, setVirtualRooms] = useState<VirtualRoom[]>(() => {
-    const saved = localStorage.getItem('gma_admin_virtual_rooms');
-    return saved ? JSON.parse(saved) : DEFAULT_VIRTUAL_ROOMS;
-  });
-
-  const [incidentReports, setIncidentReports] = useState<IncidentReport[]>(() => {
-    const saved = localStorage.getItem('gma_admin_incident_reports');
-    return saved ? JSON.parse(saved) : DEFAULT_INCIDENT_REPORTS;
-  });
+  // State hydrated strictly from Supabase (empty defaults — zero mock seed data)
+  const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_CONFIG);
+  const [mentors, setMentors] = useState<Mentor[]>(DEFAULT_MENTORS);
+  const [publications, setPublications] = useState<Publication[]>(DEFAULT_PUBLICATIONS);
+  const [fellowContents, setFellowContents] = useState<FellowContent[]>(DEFAULT_FELLOW_CONTENT);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(DEFAULT_AUDIT_LOGS);
+  const [membershipData, setMembershipData] = useState<MembershipChartData[]>(DEFAULT_MEMBERSHIP_DATA);
+  const [growthData, setGrowthData] = useState<GrowthChartData[]>(DEFAULT_GROWTH_DATA);
+  const [users, setUsers] = useState<UserItem[]>(DEFAULT_USERS);
+  const [debates, setDebates] = useState<DebateMessage[]>(DEFAULT_DEBATES);
+  const [virtualRooms, setVirtualRooms] = useState<VirtualRoom[]>(DEFAULT_VIRTUAL_ROOMS);
+  const [incidentReports, setIncidentReports] = useState<IncidentReport[]>(DEFAULT_INCIDENT_REPORTS);
 
   // Persist admin state strictly to the admin-only public.admin_state table
   const saveToSupabase = React.useCallback(async (key: string, value: any) => {
-    if (!isSuperAdmin || !isSupabaseConfigured || !user?.id || !hasHydratedFromServerRef.current) {
+    if (!isAdminStaff || !isSupabaseConfigured || !user?.id || !hasHydratedFromServerRef.current) {
       return;
     }
 
@@ -536,67 +253,21 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch (err) {
       console.error(`Exception saving ${key} to Supabase:`, err);
     }
-  }, [isSuperAdmin, user?.id]);
+  }, [isAdminStaff, user?.id]);
 
-  // Persist each state on changes and sync with Supabase
-  useEffect(() => {
-    localStorage.setItem('gma_admin_site_config', JSON.stringify(siteConfig));
-    saveToSupabase('site_config', siteConfig);
-  }, [siteConfig]);
+  // Persist each state strictly to Supabase public.admin_state (no localStorage fake seeds)
+  useEffect(() => { saveToSupabase('site_config', siteConfig); }, [siteConfig]);
+  useEffect(() => { saveToSupabase('mentors', mentors); }, [mentors]);
+  useEffect(() => { saveToSupabase('publications', publications); }, [publications]);
+  useEffect(() => { saveToSupabase('fellow_contents', fellowContents); }, [fellowContents]);
+  useEffect(() => { saveToSupabase('membership_data', membershipData); }, [membershipData]);
+  useEffect(() => { saveToSupabase('growth_data', growthData); }, [growthData]);
+  useEffect(() => { saveToSupabase('debates', debates); }, [debates]);
+  useEffect(() => { saveToSupabase('virtual_rooms', virtualRooms); }, [virtualRooms]);
 
+  // Load admin state and subscribe ONLY for verified administrative staff
   useEffect(() => {
-    localStorage.setItem('gma_admin_mentors', JSON.stringify(mentors));
-    saveToSupabase('mentors', mentors);
-  }, [mentors]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_publications', JSON.stringify(publications));
-    saveToSupabase('publications', publications);
-  }, [publications]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_fellow_contents', JSON.stringify(fellowContents));
-    saveToSupabase('fellow_contents', fellowContents);
-  }, [fellowContents]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_audit_logs', JSON.stringify(auditLogs));
-    saveToSupabase('audit_logs', auditLogs);
-  }, [auditLogs]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_membership_data', JSON.stringify(membershipData));
-    saveToSupabase('membership_data', membershipData);
-  }, [membershipData]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_growth_data', JSON.stringify(growthData));
-    saveToSupabase('growth_data', growthData);
-  }, [growthData]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_users', JSON.stringify(users));
-    saveToSupabase('users', users);
-  }, [users]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_debates', JSON.stringify(debates));
-    saveToSupabase('debates', debates);
-  }, [debates]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_virtual_rooms', JSON.stringify(virtualRooms));
-    saveToSupabase('virtual_rooms', virtualRooms);
-  }, [virtualRooms]);
-
-  useEffect(() => {
-    localStorage.setItem('gma_admin_incident_reports', JSON.stringify(incidentReports));
-    saveToSupabase('incident_reports', incidentReports);
-  }, [incidentReports]);
-
-  // Load admin state and subscribe ONLY for verified administrators
-  useEffect(() => {
-    if (!isSuperAdmin || !isSupabaseConfigured) {
+    if (!isAdminStaff || !isSupabaseConfigured) {
       hasHydratedFromServerRef.current = false;
       return;
     }
@@ -620,19 +291,62 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const fetchInitialState = async () => {
       try {
-        const { data, error } = await supabase
-          .from('admin_state')
-          .select('key, value');
+        const [adminRes, profilesRes, auditsRes, reportsRes] = await Promise.all([
+          supabase.from('admin_state').select('key, value'),
+          supabase.from('profiles').select('id, full_name, role, created_at').order('created_at', { ascending: false }),
+          supabase.from('audit_logs').select('id, admin_name, action, target, category, created_at').order('created_at', { ascending: false }).limit(100),
+          supabase.from('incident_reports').select('id, target_name, reporter_name, description, channel, status, created_at').order('created_at', { ascending: false }).limit(100),
+        ]);
 
-        if (error) {
-          console.warn('Failed to load admin_state:', error.message);
-          return;
-        }
+        if (!mounted) return;
 
-        if (mounted && data && data.length > 0) {
-          data.forEach((row: any) => {
+        if (!adminRes.error && adminRes.data) {
+          adminRes.data.forEach((row: any) => {
             applyAdminStateRow(row.key, row.value);
           });
+        } else if (adminRes.error) {
+          console.warn('Failed to load admin_state:', adminRes.error.message);
+        }
+
+        if (!profilesRes.error && profilesRes.data) {
+          setUsers(
+            profilesRes.data.map((p: any) => ({
+              id: p.id,
+              name: p.full_name || 'Fellow',
+              email: '',
+              role: normalizeRole(p.role),
+              status: 'Active',
+              cohort: 'Fellowship Cohort',
+              permissions: getRolePermissions(p.role),
+            }))
+          );
+        }
+
+        if (!auditsRes.error && auditsRes.data) {
+          setAuditLogs(
+            auditsRes.data.map((a: any) => ({
+              id: a.id,
+              adminName: a.admin_name,
+              action: a.action,
+              target: a.target,
+              category: a.category,
+              timestamp: String(a.created_at || '').replace('T', ' ').substring(0, 19),
+            }))
+          );
+        }
+
+        if (!reportsRes.error && reportsRes.data) {
+          setIncidentReports(
+            reportsRes.data.map((r: any) => ({
+              id: r.id,
+              targetName: r.target_name,
+              reporterName: r.reporter_name,
+              description: r.description,
+              channel: r.channel,
+              status: r.status,
+              timestamp: String(r.created_at || '').replace('T', ' ').substring(0, 16),
+            }))
+          );
         }
       } catch (err) {
         console.error('Exception fetching admin state:', err);
@@ -667,31 +381,38 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       hasHydratedFromServerRef.current = false;
       channel.unsubscribe();
     };
-  }, [isSuperAdmin]);
+  }, [isAdminStaff]);
 
-  // Logging utility
+  // Logging utility persisted to public.audit_logs
   const logAdminAction = (action: string, target: string, category: AuditLogItem['category']) => {
+    const adminName = user?.displayName || user?.email || 'Administrator';
+    const tempId = `l-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const newLog: AuditLogItem = {
-      id: `l-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      adminName: user?.displayName || user?.email || 'Administrator',
+      id: tempId,
+      adminName,
       action,
       target,
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
       category
     };
     setAuditLogs(prev => [newLog, ...prev]);
+
+    if (isSupabaseConfigured && user?.id) {
+      supabase.from('audit_logs').insert({
+        actor_id: user.id,
+        admin_name: adminName,
+        action,
+        target,
+        category,
+      }).then(({ error }) => {
+        if (error) console.warn('Could not persist audit log:', error.message);
+      });
+    }
   };
 
   const clearAuditLogs = () => {
-    setAuditLogs([{
-      id: `l-init-${Date.now()}`,
-      adminName: 'Simao Simas (Super Admin)',
-      action: 'Flushed security logs terminal',
-      target: 'Audit Logs Console',
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      category: 'Security'
-    }]);
-    toast.info('Audit log directory cleaned.');
+    setAuditLogs([]);
+    toast.info('Audit log view cleared.');
   };
 
   // Real-time fellow content listener - listens to genuine user publishing events only (no automated simulation notifications)
@@ -719,29 +440,17 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const reseedMockContent = () => {
-    localStorage.removeItem('gma_admin_site_config');
-    localStorage.removeItem('gma_admin_mentors');
-    localStorage.removeItem('gma_admin_publications');
-    localStorage.removeItem('gma_admin_fellow_contents');
-    localStorage.removeItem('gma_admin_audit_logs');
-    localStorage.removeItem('gma_admin_membership_data');
-    localStorage.removeItem('gma_admin_growth_data');
-    localStorage.removeItem('gma_admin_users');
-    localStorage.removeItem('gma_admin_debates');
-    localStorage.removeItem('gma_admin_virtual_rooms');
-    localStorage.removeItem('gma_admin_incident_reports');
     setSiteConfig(DEFAULT_CONFIG);
-    setMentors(DEFAULT_MENTORS);
-    setPublications(DEFAULT_PUBLICATIONS);
-    setFellowContents(DEFAULT_FELLOW_CONTENT);
-    setAuditLogs(DEFAULT_AUDIT_LOGS);
-    setMembershipData(DEFAULT_MEMBERSHIP_DATA);
-    setGrowthData(DEFAULT_GROWTH_DATA);
-    setUsers(DEFAULT_USERS);
-    setDebates(DEFAULT_DEBATES);
-    setVirtualRooms(DEFAULT_VIRTUAL_ROOMS);
-    setIncidentReports(DEFAULT_INCIDENT_REPORTS);
-    toast.success('Admin configurations restored to blueprint standards!');
+    setMentors([]);
+    setPublications([]);
+    setFellowContents([]);
+    setAuditLogs([]);
+    setMembershipData([]);
+    setGrowthData([]);
+    setDebates([]);
+    setVirtualRooms([]);
+    setIncidentReports([]);
+    toast.success('Workspace reset to clean Supabase state.');
   };
 
   // MENTOR ACTIONS
@@ -895,20 +604,37 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // USERS MANAGEMENT ACTIONS
   const updateUser = (userId: string, updates: Partial<UserItem>) => {
+    const normalizedRole = updates.role ? normalizeRole(updates.role) : undefined;
     setUsers(prev => prev.map(u => {
       if (u.id === userId) {
         const merged = { ...u, ...updates };
-        if (updates.role) {
-          if (updates.role === 'super-admin') merged.permissions = ['Read', 'Write', 'Delete', 'Super'];
-          else if (updates.role === 'admin') merged.permissions = ['Read', 'Write', 'Delete'];
-          else if (updates.role === 'mentor') merged.permissions = ['Read', 'Write'];
-          else merged.permissions = ['Read'];
+        if (normalizedRole) {
+          merged.role = normalizedRole;
+          merged.permissions = getRolePermissions(normalizedRole);
         }
         return merged;
       }
       return u;
     }));
     const username = users.find(u => u.id === userId)?.name || 'Fellow';
+
+    if (normalizedRole && isSupabaseConfigured && isSuperAdmin) {
+      supabase
+        .from('profiles')
+        .update({ role: normalizedRole })
+        .eq('id', userId)
+        .then(({ error }) => {
+          if (error) {
+            console.warn('Could not persist role update to Supabase:', error.message);
+            toast.error(`Saved locally, but Supabase rejected role "${normalizedRole}": ${error.message}`);
+          } else {
+            logAdminAction(`Assigned role "${normalizedRole}" to "${username}"`, userId, 'Security');
+            toast.success(`Role for "${username}" saved to Supabase.`);
+          }
+        });
+      return;
+    }
+
     logAdminAction(`Updated user parameters for "${username}"`, userId, 'System');
     toast.success(`Roles/permissions for "${username}" updated!`);
   };
@@ -1036,7 +762,7 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }));
   };
 
-  // INCIDENT REPORT ACTIONS
+  // INCIDENT REPORT ACTIONS (synced with public.incident_reports)
   const submitIncidentReport = (report: Omit<IncidentReport, 'id' | 'timestamp' | 'status'>) => {
     const newReport: IncidentReport = {
       ...report,
@@ -1045,11 +771,32 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       status: 'Pending'
     };
     setIncidentReports(prev => [newReport, ...prev]);
+
+    if (isSupabaseConfigured) {
+      supabase.from('incident_reports').insert({
+        reporter_id: user?.id || null,
+        target_name: report.targetName,
+        reporter_name: report.reporterName,
+        description: report.description,
+        channel: report.channel,
+        status: 'Pending',
+      }).then(({ error }) => {
+        if (error) console.warn('Could not persist incident report:', error.message);
+      });
+    }
+
     logAdminAction(`Incident logged against "${report.targetName}" in ${report.channel}`, newReport.id, 'Security');
   };
 
   const updateReportStatus = (reportId: string, status: IncidentReport['status']) => {
     setIncidentReports(prev => prev.map(r => r.id === reportId ? { ...r, status } : r));
+
+    if (isSupabaseConfigured && isAdminStaff) {
+      supabase.from('incident_reports').update({ status }).eq('id', reportId).then(({ error }) => {
+        if (error) console.warn('Could not update incident report:', error.message);
+      });
+    }
+
     const reportItem = incidentReports.find(r => r.id === reportId);
     if (reportItem) {
       logAdminAction(`Updated incident report status for target "${reportItem.targetName}" to [${status}]`, reportId, 'Security');

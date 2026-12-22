@@ -4,7 +4,6 @@ import { ArrowRight, ChevronLeft, ChevronRight, Maximize2, X, Pause, Play } from
 
 // Authentic Golden Minds Africa summit photography from local assets
 import heroImg1 from '../assets/images/26409_4c7982bf9569c2f0ae587063ceff537b-2025_12_17, 03_07_14.jpg';
-import heroImg2 from '../assets/images/26410_14b23e8e48a3469615f3771d2aae2ad1-2025_12_17, 03_09_39.jpg';
 import heroImg3 from '../assets/images/26411_d1b25ea234650622601d13e0b09cc1e8-2025_12_17, 03_07_03.jpg';
 import heroImg4 from '../assets/images/26457_6312ebe13b00198bd5ed630b6dce3bed-2025_12_17, 03_04_58.jpg';
 import heroImg5 from '../assets/images/26507_ead34f048e57b85373ca34ede7df33f2-2025_12_17, 03_19_48.webp';
@@ -24,34 +23,27 @@ const HERO_GALLERY = [
   },
   {
     id: 2,
-    image: heroImg2,
-    label: 'Roundtable',
-    title: 'Diplomatic Policy Roundtable',
-    caption: 'Governance sessions shaping regional trade corridors and institutional reform.',
-  },
-  {
-    id: 3,
     image: heroImg3,
     label: 'Envoys',
     title: 'Pan-African Chapter Envoys',
     caption: 'National and university envoys advancing civic integration across member states.',
   },
   {
-    id: 4,
+    id: 3,
     image: heroImg4,
     label: 'Summit',
     title: 'Future Forward Innovation Forum',
     caption: 'Emerging innovators, policymakers, and civic leaders building continental solutions.',
   },
   {
-    id: 5,
+    id: 4,
     image: heroImg5,
     label: 'Corps',
     title: 'Golden Minds Africa Diplomatic Corps',
     caption: 'United continental leadership advancing youth participation across 54 nations.',
   },
   {
-    id: 6,
+    id: 5,
     image: heroImg6,
     label: 'Fellowship',
     title: 'Academic & Fellowship Summit',
@@ -271,7 +263,7 @@ export default function DiplomaticHero({ onJoinClick }: DiplomaticHeroProps) {
             </div>
 
             {/* Clean interactive chapter tabs for jumping to any summit photo */}
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2" role="tablist" aria-label="Summit gallery">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2" role="tablist" aria-label="Summit gallery">
               {HERO_GALLERY.map((item, idx) => {
                 const isActive = activeSlide === idx;
                 return (

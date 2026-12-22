@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ai } from '../lib/gemini';
+import { useAuth } from '../contexts/AuthContext';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import LabSession from './LabSession';
 import {
   CalendarEvent,
@@ -32,8 +34,6 @@ import {
   parseLocalDate,
 } from '../data/fellowshipSchedule';
 
-const CUSTOM_EVENTS_KEY = 'gma_custom_calendar_events';
-
 const PROGRAMME_MONTHS = [
   { label: 'Oct 2026', year: 2026, month: 9 },
   { label: 'Nov 2026', year: 2026, month: 10 },
@@ -42,25 +42,21 @@ const PROGRAMME_MONTHS = [
 
 type ActiveView = 'grid' | 'sessions' | 'overview';
 
-function loadCustomEvents(): CalendarEvent[] {
-  try {
-    const raw = localStorage.getItem(CUSTOM_EVENTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+function toUtcHhmmss(hhmm: string) {
+  const [hRaw, mRaw] = (hhmm || '15:00').split(':').map(Number);
+  const h = ((hRaw - 2) + 24) % 24; // Convert SAST (UTC+2) to UTC
+  return `${String(h).padStart(2, '0')}${String(mRaw || 0).padStart(2, '0')}00Z`;
 }
 
 export default function Schedule() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
   const [currentDate, setCurrentDate] = useState(new Date(2026, 9, 1)); // October 2026 (Programme start)
   const [activeView, setActiveView] = useState<ActiveView>('grid');
   const [selectedModuleFilter, setSelectedModuleFilter] = useState<number | 'all'>('all');
-  const [customEvents, setCustomEvents] = useState<CalendarEvent[]>(loadCustomEvents);
+  const [customEvents, setCustomEvents] = useState<CalendarEvent[]>([]);
 
   // Schedule Assistant state
   const [assistantSuggestion, setAssistantSuggestion] = useState<string | null>(null);
@@ -75,12 +71,43 @@ export default function Schedule() {
   const [newDescription, setNewDescription] = useState('');
 
   useEffect(() => {
-    try {
-      localStorage.setItem(CUSTOM_EVENTS_KEY, JSON.stringify(customEvents));
-    } catch {
-      // Ignore storage quota issues
+    let active = true;
+    if (!user?.id || !isSupabaseConfigured) {
+      setCustomEvents([]);
+      return;
     }
-  }, [customEvents]);
+
+    supabase
+      .from('custom_events')
+      .select('id, title, event_date, start_time, end_time, location, description')
+      .eq('user_id', user.id)
+      .order('event_date', { ascending: true })
+      .then(({ data, error }) => {
+        if (!active || error || !data) return;
+        const mapped: CalendarEvent[] = data.map((row: any) => {
+          const parsed = parseLocalDate(row.event_date);
+          return {
+            id: row.id,
+            title: row.title,
+            date: row.event_date,
+            dayOfWeek: parsed.toLocaleDateString('en-US', { weekday: 'short' }),
+            time: `${row.start_time}–${row.end_time} SAST`,
+            startTimeUtc: toUtcHhmmss(row.start_time),
+            endTimeUtc: toUtcHhmmss(row.end_time),
+            timezone: 'SAST (UTC+2)',
+            location: row.location || 'Personal Study',
+            type: 'Custom Event',
+            description: row.description || 'Personal fellowship study block or reminder.',
+            isCustom: true,
+          };
+        });
+        setCustomEvents(mapped);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const allEvents = useMemo(
     () =>
@@ -142,23 +169,40 @@ export default function Schedule() {
     }
   };
 
-  const handleCreateCustomEvent = (e: React.FormEvent) => {
+  const handleCreateCustomEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !newDate) {
       toast.error('Please enter an event title and date.');
       return;
     }
 
-    const toUtcHhmmss = (hhmm: string) => {
-      const [hRaw, mRaw] = hhmm.split(':').map(Number);
-      const h = ((hRaw - 2) + 24) % 24; // Convert SAST (UTC+2) to UTC
-      return `${String(h).padStart(2, '0')}${String(mRaw || 0).padStart(2, '0')}00Z`;
-    };
-
     const parsedDate = parseLocalDate(newDate);
     const dayOfWeek = parsedDate.toLocaleDateString('en-US', { weekday: 'short' });
+    let createdId = `custom-${Date.now()}`;
+
+    if (user?.id && isSupabaseConfigured) {
+      const { data: inserted, error } = await supabase
+        .from('custom_events')
+        .insert({
+          user_id: user.id,
+          title: newTitle.trim(),
+          event_date: newDate,
+          start_time: newStartTime,
+          end_time: newEndTime,
+          location: newLocation.trim() || 'Personal Study',
+          description: newDescription.trim() || 'Personal fellowship study block or reminder.',
+        })
+        .select('id')
+        .single();
+      if (error) {
+        toast.error(error.message || 'Could not save event.');
+        return;
+      }
+      if (inserted?.id) createdId = inserted.id;
+    }
+
     const created: CalendarEvent = {
-      id: `custom-${Date.now()}`,
+      id: createdId,
       title: newTitle.trim(),
       date: newDate,
       dayOfWeek,
@@ -180,8 +224,16 @@ export default function Schedule() {
     navigate('/calendar');
   };
 
-  const handleDeleteCustomEvent = (id: string) => {
+  const handleDeleteCustomEvent = async (id: string) => {
     setCustomEvents((prev) => prev.filter((e) => e.id !== id));
+    if (user?.id && isSupabaseConfigured && !id.startsWith('custom-')) {
+      const { error } = await supabase
+        .from('custom_events')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', user.id);
+      if (error) console.warn('Delete custom event notice:', error.message);
+    }
     toast.success('Custom event removed.');
     navigate('/calendar');
   };

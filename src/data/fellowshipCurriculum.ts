@@ -18,6 +18,13 @@ export interface SessionAgendaSlot {
   detail: string;
 }
 
+export interface SessionVideo {
+  youtubeId: string;
+  title: string;
+  channel: string;
+  url: string;
+}
+
 export interface SessionCurriculum {
   id: string;
   sessionNumber: number;
@@ -43,6 +50,7 @@ export interface SessionCurriculum {
   agenda: SessionAgendaSlot[];
   quiz: SessionQuizQuestion[];
   linkedCapabilities: string[];
+  video: SessionVideo;
 }
 
 export interface BriefRubricPillar {
@@ -1549,6 +1557,123 @@ const RAW_DETAILS: RawCurriculumDetail[] = [
   },
 ];
 
+const SESSION_VIDEOS: Record<number, SessionVideo> = {
+  // Module 1: Fundamentals of Political Science (3 curated lectures)
+  1: {
+    youtubeId: '69VF7mT4nRU',
+    title: 'Max Weber & Modernity: Crash Course Sociology #9',
+    channel: 'CrashCourse',
+    url: 'https://www.youtube.com/watch?v=69VF7mT4nRU',
+  },
+  2: {
+    youtubeId: 'NlSDjqE5mtk',
+    title: 'Max Weber: Authority and Power',
+    channel: 'Der Sonntagssoziologe',
+    url: 'https://www.youtube.com/watch?v=NlSDjqE5mtk',
+  },
+  3: {
+    youtubeId: 'vMeymys-yO4',
+    title: 'Democracy and Legitimacy Explained | Political Science #4',
+    channel: 'All About IR, Politics and Other Social Sciences',
+    url: 'https://www.youtube.com/watch?v=vMeymys-yO4',
+  },
+  // Module 2: African Diplomacy (3 curated lectures)
+  4: {
+    youtubeId: 'JyYSh6aDmBc',
+    title: "Amb. Mulamula reflects on Africa's path to peace and the continent's future",
+    channel: 'African Union',
+    url: 'https://www.youtube.com/watch?v=JyYSh6aDmBc',
+  },
+  5: {
+    youtubeId: 'XUTDaHmOJko',
+    title: 'African Union/UN: Foundation of multilateralism - Security Council Briefing',
+    channel: 'United Nations',
+    url: 'https://www.youtube.com/watch?v=XUTDaHmOJko',
+  },
+  6: {
+    youtubeId: '4aWQg3sLV70',
+    title: 'Prof. Anthoni Van Nieuwkerk - Africa, Diplomacy & the New Global Order',
+    channel: 'African Renaissance Podcast',
+    url: 'https://www.youtube.com/watch?v=4aWQg3sLV70',
+  },
+  // Module 3: Geopolitics & Africa's Global Repositioning (3 curated lectures)
+  7: {
+    youtubeId: '9JKgvPe4Xdg',
+    title: 'Can Africa maximize its global influence?',
+    channel: 'Chatham House',
+    url: 'https://www.youtube.com/watch?v=9JKgvPe4Xdg',
+  },
+  8: {
+    youtubeId: 'WLU1VBsYRTk',
+    title: "Africa's Future in a Changing Global Order: Africa's Economic Diplomacy",
+    channel: 'Chatham House',
+    url: 'https://www.youtube.com/watch?v=WLU1VBsYRTk',
+  },
+  9: {
+    youtubeId: 'QL-utsUZbTU',
+    title: "Africa's Agency in a Changing Global Order: Turning Economic Potential to Strategic Influence",
+    channel: 'Observer Research Foundation',
+    url: 'https://www.youtube.com/watch?v=QL-utsUZbTU',
+  },
+  // Module 4: Policy Development & Advocacy (3 curated lectures)
+  10: {
+    youtubeId: 'H-Daqo1bD2M',
+    title: 'Policy Analysis',
+    channel: 'Chad McGuire',
+    url: 'https://www.youtube.com/watch?v=H-Daqo1bD2M',
+  },
+  11: {
+    youtubeId: 'I3eBes0cCQM',
+    title: 'Evidence-based policymaking',
+    channel: 'Bennett School of Public Policy',
+    url: 'https://www.youtube.com/watch?v=I3eBes0cCQM',
+  },
+  12: {
+    youtubeId: 'L77Y7wynqXY',
+    title: 'Lecture: Policy, Politics and Research with Professor Paul Cairney',
+    channel: 'UNSW Science',
+    url: 'https://www.youtube.com/watch?v=L77Y7wynqXY',
+  },
+  // Module 5: Governance & Public Service (3 curated lectures)
+  13: {
+    youtubeId: 'VUmL71BOMYU',
+    title: 'Mo Ibrahim: Governance matters for Africa - and for everybody else!',
+    channel: 'Blavatnik School of Government',
+    url: 'https://www.youtube.com/watch?v=VUmL71BOMYU',
+  },
+  14: {
+    youtubeId: 'dSmrtybtXIE',
+    title: 'Mo Ibrahim: Governance Index Shows Africa Stagnant',
+    channel: 'VOA Africa',
+    url: 'https://www.youtube.com/watch?v=dSmrtybtXIE',
+  },
+  15: {
+    youtubeId: 'TnPdnWPWExw',
+    title: 'DISCUSSION: Prof PLO Lumumba on the cost of corruption in Africa',
+    channel: 'eNCA',
+    url: 'https://www.youtube.com/watch?v=TnPdnWPWExw',
+  },
+  // Module 6: Spokesperson Training & Public Speaking (3 curated lectures)
+  16: {
+    youtubeId: 'KIF7oNYGI_Q',
+    title: 'How to Get Executive Presence | Melanie Espeland',
+    channel: 'TEDx Talks',
+    url: 'https://www.youtube.com/watch?v=KIF7oNYGI_Q',
+  },
+  17: {
+    youtubeId: 'ye4_dz6DTrI',
+    title: 'How to Lead Through the First 10 Minutes of Any Crisis | Andrew Steadman',
+    channel: 'TEDx Talks',
+    url: 'https://www.youtube.com/watch?v=ye4_dz6DTrI',
+  },
+  18: {
+    youtubeId: 'JlqnSVNSxiI',
+    title: 'How to Be a Great Spokesperson: Media Training & Executive Readiness',
+    channel: 'Firebrandcomms',
+    url: 'https://www.youtube.com/watch?v=JlqnSVNSxiI',
+  },
+};
+
 export const FELLOWSHIP_CURRICULUM: SessionCurriculum[] = FELLOWSHIP_EVENTS.map((ev) => {
   const detail = RAW_DETAILS.find((d) => d.sessionNumber === ev.sessionNumber)!;
   return {
@@ -1582,6 +1707,7 @@ export const FELLOWSHIP_CURRICULUM: SessionCurriculum[] = FELLOWSHIP_EVENTS.map(
     ],
     quiz: detail.quiz,
     linkedCapabilities: detail.linkedCapabilities,
+    video: SESSION_VIDEOS[ev.sessionNumber!],
   };
 });
 

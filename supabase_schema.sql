@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS "public"."profiles" (
     "id" UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     "full_name" TEXT NOT NULL DEFAULT '',
     "avatar_url" TEXT DEFAULT '',
-    "role" TEXT NOT NULL DEFAULT 'fellow' CHECK ("role" IN ('fellow', 'admin', 'moderator', 'student', 'mentor')),
+    "role" TEXT NOT NULL DEFAULT 'fellow' CHECK ("role" IN ('fellow', 'admin', 'secretary_general', 'regional_director', 'national_director', 'program_director', 'information_propaganda', 'moderator', 'student', 'mentor')),
     "bio" TEXT,
     "skills" TEXT[] DEFAULT '{}'::TEXT[],
     "participation_score" INTEGER NOT NULL DEFAULT 0 CHECK ("participation_score" >= 0),
@@ -166,12 +166,37 @@ AS $$
     SELECT 1
     FROM public.profiles
     WHERE id = auth.uid()
-      AND role = 'admin'
+      AND role IN ('admin', 'secretary_general')
   );
 $$;
 
 REVOKE ALL ON FUNCTION "public"."is_admin"() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION "public"."is_admin"() TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION "public"."is_admin_staff"()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = auth.uid()
+      AND role IN (
+        'admin',
+        'secretary_general',
+        'regional_director',
+        'national_director',
+        'program_director',
+        'information_propaganda'
+      )
+  );
+$$;
+
+REVOKE ALL ON FUNCTION "public"."is_admin_staff"() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION "public"."is_admin_staff"() TO anon, authenticated;
 
 -- Automatically create a fellow profile row when a new Auth user signs up
 CREATE OR REPLACE FUNCTION "public"."handle_new_user"()
@@ -422,3 +447,202 @@ CREATE POLICY "Users can view own payments or admin"
 ON "public"."payments" FOR SELECT
 TO authenticated
 USING (auth.uid() = user_id OR public.is_admin());
+
+-- ==========================================
+-- 6. FULL PLATFORM SYNC TABLES & POLICIES
+-- ==========================================
+
+CREATE TABLE IF NOT EXISTS "public"."learning_progress" (
+    "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
+    "session_id" TEXT NOT NULL,
+    "is_read" BOOLEAN NOT NULL DEFAULT FALSE,
+    "quiz_score" INTEGER NOT NULL DEFAULT 0 CHECK ("quiz_score" >= 0 AND "quiz_score" <= 100),
+    "quiz_attempted" BOOLEAN NOT NULL DEFAULT FALSE,
+    "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY ("user_id", "session_id")
+);
+
+CREATE TABLE IF NOT EXISTS "public"."user_bookmarks" (
+    "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
+    "session_id" TEXT NOT NULL,
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE ("user_id", "session_id")
+);
+
+CREATE TABLE IF NOT EXISTS "public"."user_notes" (
+    "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
+    "session_id" TEXT NOT NULL,
+    "content" TEXT NOT NULL DEFAULT '',
+    "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY ("user_id", "session_id")
+);
+
+CREATE TABLE IF NOT EXISTS "public"."brief_checklists" (
+    "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
+    "item_key" TEXT NOT NULL,
+    "checked" BOOLEAN NOT NULL DEFAULT FALSE,
+    "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY ("user_id", "item_key")
+);
+
+CREATE TABLE IF NOT EXISTS "public"."study_sessions" (
+    "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
+    "study_date" DATE NOT NULL,
+    "minutes" INTEGER NOT NULL DEFAULT 0 CHECK ("minutes" >= 0 AND "minutes" <= 1440),
+    "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY ("user_id", "study_date")
+);
+
+CREATE TABLE IF NOT EXISTS "public"."user_settings" (
+    "user_id" UUID PRIMARY KEY REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
+    "preferences" JSONB NOT NULL DEFAULT '{}'::JSONB,
+    "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS "public"."custom_events" (
+    "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    "user_id" UUID NOT NULL REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
+    "title" TEXT NOT NULL,
+    "event_date" DATE NOT NULL,
+    "start_time" TEXT NOT NULL,
+    "end_time" TEXT NOT NULL,
+    "location" TEXT NOT NULL DEFAULT 'Personal Study',
+    "description" TEXT NOT NULL DEFAULT '',
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS "public"."incident_reports" (
+    "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    "reporter_id" UUID REFERENCES "public"."profiles"("id") ON DELETE SET NULL,
+    "target_name" TEXT NOT NULL,
+    "reporter_name" TEXT NOT NULL,
+    "description" TEXT NOT NULL,
+    "channel" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'Pending' CHECK ("status" IN ('Pending', 'Reviewed', 'Action Taken')),
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS "public"."audit_logs" (
+    "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    "actor_id" UUID REFERENCES "public"."profiles"("id") ON DELETE SET NULL,
+    "admin_name" TEXT NOT NULL,
+    "action" TEXT NOT NULL,
+    "target" TEXT NOT NULL,
+    "category" TEXT NOT NULL CHECK ("category" IN ('Security', 'Mentors', 'Publications', 'Moderation', 'System')),
+    "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS "public"."certifications" (
+    "user_id" UUID PRIMARY KEY REFERENCES "public"."profiles"("id") ON DELETE CASCADE,
+    "passed" BOOLEAN NOT NULL DEFAULT FALSE,
+    "score" INTEGER CHECK ("score" IS NULL OR ("score" >= 0 AND "score" <= 100)),
+    "certificate_code" TEXT UNIQUE,
+    "capstone_brief" TEXT DEFAULT '',
+    "awarded_at" TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_bookmarks_user ON "public"."user_bookmarks"("user_id");
+CREATE INDEX IF NOT EXISTS idx_study_sessions_date ON "public"."study_sessions"("user_id", "study_date" DESC);
+CREATE INDEX IF NOT EXISTS idx_custom_events_user_date ON "public"."custom_events"("user_id", "event_date");
+CREATE INDEX IF NOT EXISTS idx_incident_reports_status ON "public"."incident_reports"("status", "created_at" DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON "public"."audit_logs"("created_at" DESC);
+
+ALTER TABLE "public"."learning_progress" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."user_bookmarks" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."user_notes" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."brief_checklists" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."study_sessions" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."user_settings" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."custom_events" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."incident_reports" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."audit_logs" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "public"."certifications" ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Users manage own learning progress"
+ON "public"."learning_progress" FOR ALL TO authenticated
+USING (auth.uid() = user_id OR public.is_admin())
+WITH CHECK (auth.uid() = user_id OR public.is_admin());
+
+CREATE POLICY "Users manage own bookmarks"
+ON "public"."user_bookmarks" FOR ALL TO authenticated
+USING (auth.uid() = user_id)
+WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users manage own seminar notes"
+ON "public"."user_notes" FOR ALL TO authenticated
+USING (auth.uid() = user_id)
+WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users manage own brief checklist"
+ON "public"."brief_checklists" FOR ALL TO authenticated
+USING (auth.uid() = user_id)
+WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users manage own study sessions"
+ON "public"."study_sessions" FOR ALL TO authenticated
+USING (auth.uid() = user_id OR public.is_admin())
+WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users manage own settings"
+ON "public"."user_settings" FOR ALL TO authenticated
+USING (auth.uid() = user_id)
+WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users manage own custom events"
+ON "public"."custom_events" FOR ALL TO authenticated
+USING (auth.uid() = user_id)
+WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Authenticated users can file incident reports"
+ON "public"."incident_reports" FOR INSERT TO authenticated
+WITH CHECK (reporter_id IS NULL OR reporter_id = auth.uid());
+
+CREATE POLICY "Admins can view and manage incident reports"
+ON "public"."incident_reports" FOR SELECT TO authenticated
+USING (public.is_admin() OR reporter_id = auth.uid());
+
+CREATE POLICY "Admins can update incident reports"
+ON "public"."incident_reports" FOR UPDATE TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
+
+CREATE POLICY "Admins can delete incident reports"
+ON "public"."incident_reports" FOR DELETE TO authenticated
+USING (public.is_admin());
+
+CREATE POLICY "Admins can read audit logs"
+ON "public"."audit_logs" FOR SELECT TO authenticated
+USING (public.is_admin());
+
+CREATE POLICY "Authenticated users can append audit logs"
+ON "public"."audit_logs" FOR INSERT TO authenticated
+WITH CHECK (public.is_admin() OR (actor_id = auth.uid() AND category = 'Moderation'));
+
+CREATE POLICY "Admins can delete audit logs"
+ON "public"."audit_logs" FOR DELETE TO authenticated
+USING (public.is_admin());
+
+CREATE POLICY "Users can view own certification or admin"
+ON "public"."certifications" FOR SELECT TO authenticated
+USING (auth.uid() = user_id OR public.is_admin());
+
+CREATE POLICY "Users can submit own ungraded capstone or admin manage"
+ON "public"."certifications" FOR INSERT TO authenticated
+WITH CHECK (public.is_admin() OR (auth.uid() = user_id AND passed = false AND score IS NULL));
+
+CREATE POLICY "Users can update own pending capstone or admin manage"
+ON "public"."certifications" FOR UPDATE TO authenticated
+USING (public.is_admin() OR (auth.uid() = user_id AND passed = false))
+WITH CHECK (public.is_admin() OR (auth.uid() = user_id AND passed = false AND score IS NULL));
+
+CREATE POLICY "Admins can delete certifications"
+ON "public"."certifications" FOR DELETE TO authenticated
+USING (public.is_admin());
+
+ALTER PUBLICATION supabase_realtime ADD TABLE "public"."learning_progress";
+ALTER PUBLICATION supabase_realtime ADD TABLE "public"."user_bookmarks";
+ALTER PUBLICATION supabase_realtime ADD TABLE "public"."custom_events";
+ALTER PUBLICATION supabase_realtime ADD TABLE "public"."incident_reports";
+ALTER PUBLICATION supabase_realtime ADD TABLE "public"."audit_logs";
+ALTER PUBLICATION supabase_realtime ADD TABLE "public"."certifications";

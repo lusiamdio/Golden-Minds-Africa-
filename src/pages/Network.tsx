@@ -99,27 +99,32 @@ function NetworkMain() {
               <div className="col-span-full text-center py-8 text-gray-500">Loading fellows...</div>
             ) : fellows.length > 0 ? (
               fellows.map((fellow) => (
-                <div key={fellow.id} className="bg-white p-4 sm:p-6 rounded-3xl border border-gray-200 hover:shadow-lg transition-all flex flex-col">
-                  <div className="flex items-center gap-3 sm:gap-4 mb-4">
+                <div key={fellow.id} className="bg-white dark:bg-zinc-900 p-4 sm:p-6 rounded-3xl border border-gray-200 hover:shadow-lg transition-all flex flex-col">
+                  <div
+                    onClick={() => navigate(fellow.id === profile?.id ? '/profile' : `/profile/${fellow.id}`)}
+                    className="flex items-center gap-3 sm:gap-4 mb-4 cursor-pointer group"
+                  >
                     <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gray-100 rounded-full overflow-hidden shrink-0">
-                      <img src={fellow.avatar || `https://ui-avatars.com/api/?name=${fellow.name}`} alt={fellow.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      <img src={fellow.avatar_url || fellow.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(fellow.full_name || fellow.name || 'Fellow')}`} alt={fellow.full_name || fellow.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                     </div>
-                    <div>
-                      <h3 className="font-bold text-gray-900 text-sm sm:text-base">{fellow.name}</h3>
-                      <p className="text-xs sm:text-sm text-gray-500 flex items-center gap-1"><MapPin className="w-3 h-3" /> Fellow</p>
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-gray-900 dark:text-white text-sm sm:text-base truncate group-hover:text-[#ff4e00] transition-colors">
+                        {fellow.full_name || fellow.name || 'Fellow'}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-gray-500 flex items-center gap-1 capitalize"><MapPin className="w-3 h-3" /> {fellow.role || 'Fellow'}</p>
                     </div>
                   </div>
                   
                   {fellow.showBioAndSkills !== false && (
                     <>
                       {fellow.bio && (
-                        <p className="text-sm text-gray-600 mb-4 line-clamp-3">{fellow.bio}</p>
+                        <p className="text-sm text-gray-600 dark:text-gray-300 mb-4 line-clamp-3">{fellow.bio}</p>
                       )}
                       {fellow.skills && (
                         <div className="flex flex-wrap gap-1.5 sm:gap-2 mb-4">
-                          {fellow.skills.split(',').map((skill: string, idx: number) => (
-                            <span key={idx} className="px-2 sm:px-3 py-1 bg-blue-50 text-blue-600 rounded-full text-[10px] sm:text-xs font-medium">
-                              {skill.trim()}
+                          {(Array.isArray(fellow.skills) ? fellow.skills : String(fellow.skills).split(',')).map((skill: string, idx: number) => (
+                            <span key={idx} className="px-2 sm:px-3 py-1 bg-blue-50 dark:bg-blue-950/30 text-blue-600 dark:text-blue-300 rounded-full text-[10px] sm:text-xs font-medium">
+                              {String(skill).trim()}
                             </span>
                           ))}
                         </div>
@@ -128,7 +133,16 @@ function NetworkMain() {
                   )}
                   
                   <div className="flex gap-2 mt-auto">
-                    <button className="flex-1 py-2 bg-gray-50 text-gray-700 rounded-xl text-xs sm:text-sm font-medium hover:bg-gray-100 transition-colors flex items-center justify-center gap-2">
+                    <button
+                      onClick={() => navigate(fellow.id === profile?.id ? '/profile' : `/profile/${fellow.id}`)}
+                      className="flex-1 py-2 bg-[#5A5A40] text-white rounded-xl text-xs sm:text-sm font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Users className="w-3 h-3 sm:w-4 sm:h-4" /> View Profile
+                    </button>
+                    <button
+                      onClick={() => navigate('/rooms')}
+                      className="flex-1 py-2 bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-200 rounded-xl text-xs sm:text-sm font-medium hover:bg-gray-100 dark:hover:bg-zinc-700 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    >
                       <MessageSquare className="w-3 h-3 sm:w-4 sm:h-4" /> Message
                     </button>
                   </div>

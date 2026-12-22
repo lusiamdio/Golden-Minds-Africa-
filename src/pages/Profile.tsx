@@ -1,5 +1,6 @@
-import React, { useState, useRef } from 'react';
-import { useAuth, ExperienceItem, EducationItem } from '../contexts/AuthContext';
+import React, { useState, useRef, useEffect } from 'react';
+import { useAuth, ExperienceItem, EducationItem, UserProfile } from '../contexts/AuthContext';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { 
   User, 
   Mail, 
@@ -30,16 +31,120 @@ import {
   Download,
   Trash2,
   Calendar,
+  ArrowLeft,
   Link as LinkIcon
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { AFRICAN_COUNTRIES } from '../data/africanCountries';
 import { PRESET_AVATARS, PRESET_COVERS, compressImageFile } from '../lib/imageUtils';
 
 export default function Profile() {
   const { user, profile, updateProfile } = useAuth();
   const navigate = useNavigate();
+  const { fellowId } = useParams<{ fellowId?: string }>();
+  const isOwnProfile = !fellowId || fellowId === user?.id || fellowId === profile?.id;
+
+  const [viewedProfile, setViewedProfile] = useState<UserProfile | null>(null);
+  const [loadingViewed, setLoadingViewed] = useState(false);
+  const [viewedNotFound, setViewedNotFound] = useState(false);
+  const [networkFellows, setNetworkFellows] = useState<Array<{ id: string; name: string; role: string; avatar: string; bio?: string }>>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (isOwnProfile) {
+      setViewedProfile(null);
+      setLoadingViewed(false);
+      setViewedNotFound(false);
+      return;
+    }
+
+    const loadFellow = async () => {
+      if (!fellowId || !isSupabaseConfigured) {
+        setViewedNotFound(true);
+        return;
+      }
+      setLoadingViewed(true);
+      setViewedNotFound(false);
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id, full_name, avatar_url, role, bio, skills, participation_score, attendance_streak, created_at')
+          .eq('id', fellowId)
+          .maybeSingle();
+
+        if (cancelled) return;
+        if (error || !data) {
+          setViewedProfile(null);
+          setViewedNotFound(true);
+        } else {
+          const skillsStr = Array.isArray(data.skills)
+            ? data.skills.join(', ')
+            : (typeof data.skills === 'string' ? data.skills : '');
+          setViewedProfile({
+            id: data.id,
+            uid: data.id,
+            name: data.full_name || 'Fellow',
+            email: '',
+            role: (data.role || 'fellow') as UserProfile['role'],
+            avatar: data.avatar_url || '',
+            bio: data.bio || '',
+            skills: skillsStr,
+            participation_score: typeof data.participation_score === 'number' ? data.participation_score : 0,
+            attendance_streak: typeof data.attendance_streak === 'number' ? data.attendance_streak : 0,
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setViewedProfile(null);
+          setViewedNotFound(true);
+        }
+      } finally {
+        if (!cancelled) setLoadingViewed(false);
+      }
+    };
+
+    loadFellow();
+    return () => {
+      cancelled = true;
+    };
+  }, [fellowId, isOwnProfile]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isSupabaseConfigured) return;
+
+    const loadNetwork = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id, full_name, role, avatar_url, bio')
+          .order('created_at', { ascending: false })
+          .limit(12);
+        if (cancelled || error || !data) return;
+        const excludeId = fellowId || user?.id;
+        setNetworkFellows(
+          data
+            .filter((row: any) => row.id && row.id !== excludeId)
+            .slice(0, 5)
+            .map((row: any) => ({
+              id: row.id,
+              name: row.full_name || 'Fellow',
+              role: row.role || 'fellow',
+              avatar: row.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(row.full_name || 'Fellow')}&background=0A2F1D&color=D4AF37&bold=true`,
+              bio: row.bio || '',
+            }))
+        );
+      } catch {}
+    };
+
+    loadNetwork();
+    return () => {
+      cancelled = true;
+    };
+  }, [fellowId, user?.id]);
+
+  const activeProfile = isOwnProfile ? profile : viewedProfile;
 
   // Modals visibility state
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
@@ -107,6 +212,7 @@ export default function Profile() {
   const [connectedFellows, setConnectedFellows] = useState<{ [id: string]: boolean }>({});
 
   const handleOpenEditProfile = () => {
+    if (!isOwnProfile) return;
     setEditForm({
       name: profile?.name || '',
       headline: profile?.headline || '',
@@ -125,6 +231,7 @@ export default function Profile() {
   };
 
   const handleSaveProfile = async () => {
+    if (!isOwnProfile) return;
     await updateProfile(editForm);
     setIsEditProfileOpen(false);
     toast.success('Profile updated successfully!', {
@@ -134,6 +241,7 @@ export default function Profile() {
 
   // Upload Avatar
   const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isOwnProfile) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -151,6 +259,7 @@ export default function Profile() {
 
   // Upload Cover Banner
   const handleCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isOwnProfile) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -168,6 +277,7 @@ export default function Profile() {
 
   // Select Preset Avatar
   const handleSelectPresetAvatar = async (url: string) => {
+    if (!isOwnProfile) return;
     await updateProfile({ avatar: url });
     setIsPhotoModalOpen(false);
     toast.success('Profile photo updated!');
@@ -175,6 +285,7 @@ export default function Profile() {
 
   // Select Preset Cover
   const handleSelectPresetCover = async (url: string) => {
+    if (!isOwnProfile) return;
     await updateProfile({ coverImage: url });
     setIsCoverModalOpen(false);
     toast.success('Cover banner updated!');
@@ -182,6 +293,7 @@ export default function Profile() {
 
   // Add Experience
   const handleAddExperience = async () => {
+    if (!isOwnProfile) return;
     if (!expForm.title || !expForm.company) {
       toast.error('Please enter both title and company/organization.');
       return;
@@ -205,6 +317,7 @@ export default function Profile() {
 
   // Delete Experience
   const handleDeleteExperience = async (id: string) => {
+    if (!isOwnProfile) return;
     const updated = (profile?.experiences || []).filter(e => e.id !== id);
     await updateProfile({ experiences: updated });
     toast.info('Experience removed.');
@@ -212,6 +325,7 @@ export default function Profile() {
 
   // Add Education
   const handleAddEducation = async () => {
+    if (!isOwnProfile) return;
     if (!eduForm.school || !eduForm.degree) {
       toast.error('Please enter both school/institution and degree.');
       return;
@@ -233,6 +347,7 @@ export default function Profile() {
 
   // Delete Education
   const handleDeleteEducation = async (id: string) => {
+    if (!isOwnProfile) return;
     const updated = (profile?.educations || []).filter(e => e.id !== id);
     await updateProfile({ educations: updated });
     toast.info('Education credential removed.');
@@ -240,6 +355,7 @@ export default function Profile() {
 
   // Add Skill
   const handleAddSkill = async () => {
+    if (!isOwnProfile) return;
     if (!newSkill.trim()) return;
     const currentSkills = profile?.skills 
       ? profile.skills.split(',').map(s => s.trim()).filter(Boolean)
@@ -265,10 +381,11 @@ export default function Profile() {
 
   // Share Profile
   const handleShareProfile = () => {
-    const url = window.location.href;
+    const targetId = activeProfile?.id || '';
+    const url = targetId ? `${window.location.origin}/profile/${targetId}` : window.location.href;
     navigator.clipboard.writeText(url);
     toast.success('Profile URL copied to clipboard!', {
-      description: 'You can now share your verified Golden Minds Africa profile anywhere.'
+      description: 'You can now share this Golden Minds Africa profile link anywhere.'
     });
   };
 
@@ -286,9 +403,38 @@ export default function Profile() {
     });
   };
 
-  const skillsList = profile?.skills 
-    ? profile.skills.split(',').map(s => s.trim()).filter(Boolean)
-    : ['Policy Formulation', 'Multilateral Diplomacy', 'AfCFTA Strategy', 'Digital Sovereignty', 'Strategic Foresight'];
+  const skillsList = activeProfile?.skills 
+    ? activeProfile.skills.split(',').map(s => s.trim()).filter(Boolean)
+    : (isOwnProfile
+        ? ['Policy Formulation', 'Multilateral Diplomacy', 'AfCFTA Strategy', 'Digital Sovereignty', 'Strategic Foresight']
+        : []);
+
+  if (!isOwnProfile && loadingViewed) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <Loader2 className="w-7 h-7 animate-spin text-[#d4af37]" />
+      </div>
+    );
+  }
+
+  if (!isOwnProfile && viewedNotFound) {
+    return (
+      <div className="max-w-xl mx-auto py-16 px-4 text-center space-y-4">
+        <User className="w-12 h-12 mx-auto text-gray-400" />
+        <h2 className="text-xl font-serif font-bold text-gray-900 dark:text-white">Profile not found</h2>
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          This fellow profile is unavailable or may have been removed.
+        </p>
+        <button
+          onClick={() => navigate('/pan-african-network/fellows')}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#5A5A40] text-white text-xs font-semibold cursor-pointer hover:opacity-90 transition-opacity"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back to Fellow Directory
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f3f2ef] dark:bg-[#070b09] text-gray-900 dark:text-gray-100 py-6 px-3 sm:px-6 lg:px-8 transition-colors">
@@ -303,21 +449,33 @@ export default function Profile() {
             {/* Panoramic Cover Banner */}
             <div className="relative h-44 sm:h-56 md:h-64 w-full bg-gray-900 overflow-hidden group">
               <img 
-                src={profile?.coverImage || PRESET_COVERS[0].url} 
+                src={activeProfile?.coverImage || PRESET_COVERS[0].url} 
                 alt="Profile Cover Banner" 
                 className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
 
+              {!isOwnProfile && (
+                <button
+                  onClick={() => navigate(-1)}
+                  className="absolute top-4 left-4 p-2 sm:px-3 sm:py-1.5 bg-white/90 hover:bg-white dark:bg-black/70 dark:hover:bg-black/90 text-gray-800 dark:text-white rounded-full text-xs font-semibold backdrop-blur-md transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span className="hidden sm:inline">Back</span>
+                </button>
+              )}
+
               {/* Cover Banner Camera Button */}
-              <button
-                onClick={() => setIsCoverModalOpen(true)}
-                className="absolute top-4 right-4 p-2 sm:px-3 sm:py-1.5 bg-white/90 hover:bg-white dark:bg-black/70 dark:hover:bg-black/90 text-gray-800 dark:text-white rounded-full text-xs font-semibold backdrop-blur-md transition-all shadow-md flex items-center gap-1.5 border border-white/30"
-                title="Change Cover Banner"
-              >
-                <Camera className="w-4 h-4 text-[#d4af37]" />
-                <span className="hidden sm:inline">Change Cover Photo</span>
-              </button>
+              {isOwnProfile && (
+                <button
+                  onClick={() => setIsCoverModalOpen(true)}
+                  className="absolute top-4 right-4 p-2 sm:px-3 sm:py-1.5 bg-white/90 hover:bg-white dark:bg-black/70 dark:hover:bg-black/90 text-gray-800 dark:text-white rounded-full text-xs font-semibold backdrop-blur-md transition-all shadow-md flex items-center gap-1.5 border border-white/30"
+                  title="Change Cover Banner"
+                >
+                  <Camera className="w-4 h-4 text-[#d4af37]" />
+                  <span className="hidden sm:inline">Change Cover Photo</span>
+                </button>
+              )}
             </div>
 
             {/* Profile Avatar & Quick Stats Bar */}
@@ -328,36 +486,40 @@ export default function Profile() {
                 <div className="relative self-start sm:self-auto group">
                   <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-full border-4 border-white dark:border-[#0d1612] bg-[#0c1611] overflow-hidden shadow-2xl relative">
                     <img
-                      src={profile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(profile?.name || 'Fellow')}&background=0A2F1D&color=D4AF37&bold=true`}
-                      alt={profile?.name || 'Profile Picture'}
+                      src={activeProfile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(activeProfile?.name || 'Fellow')}&background=0A2F1D&color=D4AF37&bold=true`}
+                      alt={activeProfile?.name || 'Profile Picture'}
                       className="w-full h-full object-cover"
                     />
                   </div>
 
                   {/* Camera overlay on avatar */}
-                  <button
-                    onClick={() => setIsPhotoModalOpen(true)}
-                    className="absolute bottom-1 right-1 p-2 bg-[#d4af37] hover:bg-amber-400 text-[#080d0a] rounded-full shadow-lg border-2 border-white dark:border-[#0d1612] transition-transform hover:scale-110"
-                    title="Change Profile Photo"
-                  >
-                    <Camera className="w-4 h-4 stroke-[2.5]" />
-                  </button>
+                  {isOwnProfile && (
+                    <button
+                      onClick={() => setIsPhotoModalOpen(true)}
+                      className="absolute bottom-1 right-1 p-2 bg-[#d4af37] hover:bg-amber-400 text-[#080d0a] rounded-full shadow-lg border-2 border-white dark:border-[#0d1612] transition-transform hover:scale-110"
+                      title="Change Profile Photo"
+                    >
+                      <Camera className="w-4 h-4 stroke-[2.5]" />
+                    </button>
+                  )}
                 </div>
 
-                {/* Edit Profile Action Buttons */}
+                {/* Action Buttons */}
                 <div className="flex items-center gap-2.5 self-end sm:self-auto">
-                  <button
-                    onClick={handleOpenEditProfile}
-                    className="p-2 sm:px-4 sm:py-2 rounded-full border border-gray-300 dark:border-gray-700 hover:border-[#d4af37] bg-white dark:bg-[#122119] text-gray-800 dark:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
-                    title="Edit Profile Information"
-                  >
-                    <Edit3 className="w-3.5 h-3.5 text-[#d4af37]" />
-                    <span className="hidden sm:inline">Edit Profile</span>
-                  </button>
+                  {isOwnProfile && (
+                    <button
+                      onClick={handleOpenEditProfile}
+                      className="p-2 sm:px-4 sm:py-2 rounded-full border border-gray-300 dark:border-gray-700 hover:border-[#d4af37] bg-white dark:bg-[#122119] text-gray-800 dark:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
+                      title="Edit Profile Information"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-[#d4af37]" />
+                      <span className="hidden sm:inline">Edit Profile</span>
+                    </button>
+                  )}
 
                   <button
                     onClick={handleShareProfile}
-                    className="p-2 sm:px-4 sm:py-2 rounded-full border border-gray-300 dark:border-gray-700 hover:border-[#d4af37] bg-white dark:bg-[#122119] text-gray-800 dark:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
+                    className="p-2 sm:px-4 sm:py-2 rounded-full border border-gray-300 dark:border-gray-700 hover:border-[#d4af37] bg-white dark:bg-[#122119] text-gray-800 dark:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
                     title="Share Profile Link"
                   >
                     <Share2 className="w-3.5 h-3.5 text-[#d4af37]" />
@@ -370,7 +532,7 @@ export default function Profile() {
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="text-2xl sm:text-3xl font-serif font-bold text-gray-900 dark:text-white tracking-tight">
-                    {profile?.name || 'Fellow'}
+                    {activeProfile?.name || 'Fellow'}
                   </h1>
 
                   <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#d4af37]/15 text-[#d4af37] border border-[#d4af37]/30 text-xs font-semibold">
@@ -378,64 +540,89 @@ export default function Profile() {
                     <span>Verified African Fellow</span>
                   </div>
 
-                  <span className="text-xs font-mono text-gray-400">
-                    ({profile?.cohort || 'Cohort 4 - 2026/2027'})
-                  </span>
+                  {(activeProfile?.cohort || isOwnProfile) && (
+                    <span className="text-xs font-mono text-gray-400">
+                      ({activeProfile?.cohort || 'Cohort 4 - 2026/2027'})
+                    </span>
+                  )}
                 </div>
 
                 {/* Headline */}
                 <p className="text-sm sm:text-base text-gray-700 dark:text-gray-200 font-medium leading-snug">
-                  {profile?.headline || 'Fellow @ Golden Minds Africa | Pan-African Energy Reform & Trade Diplomacy'}
+                  {activeProfile?.headline || (isOwnProfile ? 'Fellow @ Golden Minds Africa | Pan-African Energy Reform & Trade Diplomacy' : 'Golden Minds Africa Fellow')}
                 </p>
 
                 {/* Location & Organization */}
                 <div className="flex items-center gap-2 sm:gap-3 text-xs text-gray-500 dark:text-gray-400 pt-1 flex-wrap">
-                  <span className="flex items-center gap-1 text-gray-700 dark:text-gray-300 font-medium">
-                    <MapPin className="w-3.5 h-3.5 text-[#d4af37]" />
-                    {profile?.city ? `${profile.city}, ` : ''}{profile?.country || 'Rwanda'}
-                  </span>
-                  <span>•</span>
-                  <button 
-                    onClick={() => setIsContactModalOpen(true)}
-                    className="text-[#d4af37] hover:underline font-semibold"
-                  >
-                    Contact Info
-                  </button>
-                  <span>•</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                    {profile?.connectionsCount || 342} Fellows in Network
-                  </span>
-                  <span>•</span>
-                  <span className="truncate max-w-[200px]">{profile?.organization || 'Golden Minds Africa Fellowship'}</span>
+                  {(activeProfile?.city || activeProfile?.country || isOwnProfile) && (
+                    <>
+                      <span className="flex items-center gap-1 text-gray-700 dark:text-gray-300 font-medium">
+                        <MapPin className="w-3.5 h-3.5 text-[#d4af37]" />
+                        {activeProfile?.city ? `${activeProfile.city}, ` : ''}{activeProfile?.country || (isOwnProfile ? 'Rwanda' : 'Pan-Africa')}
+                      </span>
+                      <span>•</span>
+                    </>
+                  )}
+                  {isOwnProfile && (
+                    <>
+                      <button 
+                        onClick={() => setIsContactModalOpen(true)}
+                        className="text-[#d4af37] hover:underline font-semibold"
+                      >
+                        Contact Info
+                      </button>
+                      <span>•</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                        {activeProfile?.connectionsCount || 342} Fellows in Network
+                      </span>
+                      <span>•</span>
+                    </>
+                  )}
+                  <span className="truncate max-w-[240px] capitalize">{activeProfile?.organization || (isOwnProfile ? 'Golden Minds Africa Fellowship' : activeProfile?.role || 'Golden Minds Africa')}</span>
                 </div>
               </div>
 
               {/* Action Buttons Row */}
               <div className="flex flex-wrap items-center gap-2.5 pt-4 mt-4 border-t border-gray-100 dark:border-gray-800">
-                <button
-                  onClick={() => setIsOpenToModalOpen(true)}
-                  className="px-5 py-2 rounded-full bg-[#d4af37] hover:bg-amber-400 text-[#080d0a] font-bold text-xs transition-colors shadow-sm"
-                >
-                  Open To
-                </button>
+                {isOwnProfile ? (
+                  <>
+                    <button
+                      onClick={() => setIsOpenToModalOpen(true)}
+                      className="px-5 py-2 rounded-full bg-[#d4af37] hover:bg-amber-400 text-[#080d0a] font-bold text-xs transition-colors shadow-sm"
+                    >
+                      Open To
+                    </button>
 
-                <button
-                  onClick={() => setIsAddExpModalOpen(true)}
-                  className="px-4 py-2 rounded-full border border-gray-300 dark:border-gray-700 hover:border-gray-400 text-gray-800 dark:text-gray-200 font-semibold text-xs transition-colors"
-                >
-                  Add Experience
-                </button>
+                    <button
+                      onClick={() => setIsAddExpModalOpen(true)}
+                      className="px-4 py-2 rounded-full border border-gray-300 dark:border-gray-700 hover:border-gray-400 text-gray-800 dark:text-gray-200 font-semibold text-xs transition-colors"
+                    >
+                      Add Experience
+                    </button>
 
-                <button
-                  onClick={() => setIsAddEduModalOpen(true)}
-                  className="px-4 py-2 rounded-full border border-gray-300 dark:border-gray-700 hover:border-gray-400 text-gray-800 dark:text-gray-200 font-semibold text-xs transition-colors"
-                >
-                  Add Education
-                </button>
+                    <button
+                      onClick={() => setIsAddEduModalOpen(true)}
+                      className="px-4 py-2 rounded-full border border-gray-300 dark:border-gray-700 hover:border-gray-400 text-gray-800 dark:text-gray-200 font-semibold text-xs transition-colors"
+                    >
+                      Add Education
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => toggleConnect(activeProfile?.id || '', activeProfile?.name || 'Fellow')}
+                    className={`px-5 py-2 rounded-full font-bold text-xs transition-colors shadow-sm cursor-pointer ${
+                      connectedFellows[activeProfile?.id || '']
+                        ? 'bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-200'
+                        : 'bg-[#d4af37] hover:bg-amber-400 text-[#080d0a]'
+                    }`}
+                  >
+                    {connectedFellows[activeProfile?.id || ''] ? 'Connection Pending' : '+ Connect'}
+                  </button>
+                )}
 
                 <button
                   onClick={() => navigate('/verify')}
-                  className="px-4 py-2 rounded-full border border-emerald-600/40 text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/20 font-semibold text-xs flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-2 rounded-full border border-emerald-600/40 text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/20 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Award className="w-3.5 h-3.5" />
                   <span>View Public Credential</span>
@@ -443,263 +630,285 @@ export default function Profile() {
               </div>
 
               {/* "Open to Work / Pan-African Collaboration" Banner */}
-              <div className="mt-4 p-3.5 rounded-xl bg-amber-50 dark:bg-[#14231b] border border-amber-200 dark:border-[#223d2d] flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-amber-900 dark:text-[#d4af37]">
-                      Open to Pan-African Policy Collaboration & Research
-                    </span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              {isOwnProfile && (
+                <div className="mt-4 p-3.5 rounded-xl bg-amber-50 dark:bg-[#14231b] border border-amber-200 dark:border-[#223d2d] flex items-start justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-amber-900 dark:text-[#d4af37]">
+                        Open to Pan-African Policy Collaboration & Research
+                      </span>
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    </div>
+                    <p className="text-xs text-gray-600 dark:text-gray-300">
+                      Energy Transition, AfCFTA Intra-African Trade, and Digital Sovereignty task forces.
+                    </p>
                   </div>
-                  <p className="text-xs text-gray-600 dark:text-gray-300">
-                    Energy Transition, AfCFTA Intra-African Trade, and Digital Sovereignty task forces.
-                  </p>
+                  <button
+                    onClick={() => setIsOpenToModalOpen(true)}
+                    className="text-gray-400 hover:text-gray-600 dark:hover:text-white p-1"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <button
-                  onClick={() => setIsOpenToModalOpen(true)}
-                  className="text-gray-400 hover:text-gray-600 dark:hover:text-white p-1"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              )}
             </div>
           </div>
 
-          {/* 2. ANALYTICS & PERFORMANCE CARD (LinkedIn Private Analytics Box) */}
-          <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-5 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                  <span>Analytics & Fellowship Index</span>
-                  <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-500 font-semibold">
-                    Private to you
-                  </span>
-                </h2>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Real-time engagement across the Golden Minds Africa network</p>
+          {/* 2. ANALYTICS & PERFORMANCE CARD (Private to owner only) */}
+          {isOwnProfile && (
+            <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-5 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                    <span>Analytics & Fellowship Index</span>
+                    <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-500 font-semibold">
+                      Private to you
+                    </span>
+                  </h2>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">Real-time engagement across the Golden Minds Africa network</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
+                  <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+                    <Eye className="w-4 h-4 text-[#d4af37]" />
+                    <span className="text-[10px] text-emerald-500 font-mono font-bold">+24%</span>
+                  </div>
+                  <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.profileViews ?? 0}</div>
+                  <div className="text-[11px] text-gray-500 dark:text-gray-400">Profile views (7d)</div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
+                  <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+                    <TrendingUp className="w-4 h-4 text-emerald-500" />
+                    <span className="text-[10px] text-[#d4af37] font-mono font-bold">Score</span>
+                  </div>
+                  <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.participation_score ?? 0}</div>
+                  <div className="text-[11px] text-gray-500 dark:text-gray-400">Participation score</div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
+                  <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+                    <Award className="w-4 h-4 text-amber-500" />
+                    <span className="text-[10px] text-emerald-500 font-mono font-bold">Active</span>
+                  </div>
+                  <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.attendance_streak ?? 0} days</div>
+                  <div className="text-[11px] text-gray-500 dark:text-gray-400">Attendance streak</div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
+                  <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+                    <Search className="w-4 h-4 text-blue-500" />
+                    <span className="text-[10px] text-blue-500 font-mono font-bold">Directory</span>
+                  </div>
+                  <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.searchAppearances ?? 0}</div>
+                  <div className="text-[11px] text-gray-500 dark:text-gray-400">Search appearances</div>
+                </div>
               </div>
             </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-              <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
-                <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
-                  <Eye className="w-4 h-4 text-[#d4af37]" />
-                  <span className="text-[10px] text-emerald-500 font-mono font-bold">+24%</span>
-                </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.profileViews ?? 0}</div>
-                <div className="text-[11px] text-gray-500 dark:text-gray-400">Profile views (7d)</div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
-                <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
-                  <TrendingUp className="w-4 h-4 text-emerald-500" />
-                  <span className="text-[10px] text-[#d4af37] font-mono font-bold">Score</span>
-                </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.participation_score ?? 0}</div>
-                <div className="text-[11px] text-gray-500 dark:text-gray-400">Participation score</div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
-                <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
-                  <Award className="w-4 h-4 text-amber-500" />
-                  <span className="text-[10px] text-emerald-500 font-mono font-bold">Active</span>
-                </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.attendance_streak ?? 0} days</div>
-                <div className="text-[11px] text-gray-500 dark:text-gray-400">Attendance streak</div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-100 dark:border-[#1f372a]">
-                <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
-                  <Search className="w-4 h-4 text-blue-500" />
-                  <span className="text-[10px] text-blue-500 font-mono font-bold">Directory</span>
-                </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white">{profile?.searchAppearances ?? 0}</div>
-                <div className="text-[11px] text-gray-500 dark:text-gray-400">Search appearances</div>
-              </div>
-            </div>
-          </div>
+          )}
 
           {/* 3. ABOUT SECTION CARD */}
           <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-6 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-gray-900 dark:text-white">About</h2>
-              <button
-                onClick={handleOpenEditProfile}
-                className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-                title="Edit About Section"
-              >
-                <Edit3 className="w-4 h-4 text-[#d4af37]" />
-              </button>
+              {isOwnProfile && (
+                <button
+                  onClick={handleOpenEditProfile}
+                  className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                  title="Edit About Section"
+                >
+                  <Edit3 className="w-4 h-4 text-[#d4af37]" />
+                </button>
+              )}
             </div>
 
             <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-line">
-              {profile?.bio || 'Passionate about shaping Africa\'s future through transformative governance, ethical technology, and regional economic collaboration across the African continent.'}
+              {activeProfile?.bio || (isOwnProfile ? 'Passionate about shaping Africa\'s future through transformative governance, ethical technology, and regional economic collaboration across the African continent.' : 'No biography added yet.')}
             </p>
 
             {/* Strategic Pillars Pills */}
-            <div className="pt-2">
-              <span className="text-[10px] uppercase font-mono text-gray-400 block mb-2">Core Strategic Pillars</span>
-              <div className="flex flex-wrap gap-2">
-                {(profile?.focusAreas || ['Geopolitics & Multilateral Diplomacy', 'AfCFTA Intra-African Trade & Finance', 'Digital Sovereignty & Infrastructure']).map((pillar, i) => (
-                  <span
-                    key={i}
-                    className="text-xs px-3 py-1 rounded-full bg-[#122119] text-[#d4af37] border border-[#1e392b] font-medium"
-                  >
-                    {pillar}
-                  </span>
-                ))}
+            {(isOwnProfile || (activeProfile?.focusAreas && activeProfile.focusAreas.length > 0)) && (
+              <div className="pt-2">
+                <span className="text-[10px] uppercase font-mono text-gray-400 block mb-2">Core Strategic Pillars</span>
+                <div className="flex flex-wrap gap-2">
+                  {(activeProfile?.focusAreas || ['Geopolitics & Multilateral Diplomacy', 'AfCFTA Intra-African Trade & Finance', 'Digital Sovereignty & Infrastructure']).map((pillar, i) => (
+                    <span
+                      key={i}
+                      className="text-xs px-3 py-1 rounded-full bg-[#122119] text-[#d4af37] border border-[#1e392b] font-medium"
+                    >
+                      {pillar}
+                    </span>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* 4. FEATURED & CAPSTONE HIGHLIGHTS CARD */}
-          <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-6 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900 dark:text-white">Featured Capstones & Publications</h2>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Institutional research and verified fellowship policy memos</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="p-4 rounded-xl border border-gray-200 dark:border-[#1f372a] bg-gray-50 dark:bg-[#121f18] hover:border-[#d4af37] transition-colors space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-[#d4af37] font-mono font-bold">
-                    POLICY MEMO • 2026
-                  </span>
-                  <FileText className="w-4 h-4 text-[#d4af37]" />
-                </div>
-                <h3 className="font-bold text-sm text-gray-900 dark:text-white">
-                  AfCFTA Digital Trade Protocols & Cross-Border Sovereign Payments
-                </h3>
-                <p className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
-                  Comprehensive 30-page blueprint on eliminating foreign exchange frictions for intra-African SME trade corridors.
-                </p>
-                <div className="pt-1 flex items-center justify-between text-xs text-[#d4af37]">
-                  <span className="font-semibold">Validated by Advisory Council</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
+          {isOwnProfile && (
+            <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-6 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-gray-900 dark:text-white">Featured Capstones & Publications</h2>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">Institutional research and verified fellowship policy memos</p>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl border border-gray-200 dark:border-[#1f372a] bg-gray-50 dark:bg-[#121f18] hover:border-[#d4af37] transition-colors space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-bold">
-                    SIMULATION CAPSTONE
-                  </span>
-                  <Award className="w-4 h-4 text-emerald-500" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl border border-gray-200 dark:border-[#1f372a] bg-gray-50 dark:bg-[#121f18] hover:border-[#d4af37] transition-colors space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-[#d4af37] font-mono font-bold">
+                      POLICY MEMO • 2026
+                    </span>
+                    <FileText className="w-4 h-4 text-[#d4af37]" />
+                  </div>
+                  <h3 className="font-bold text-sm text-gray-900 dark:text-white">
+                    AfCFTA Digital Trade Protocols & Cross-Border Sovereign Payments
+                  </h3>
+                  <p className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
+                    Comprehensive 30-page blueprint on eliminating foreign exchange frictions for intra-African SME trade corridors.
+                  </p>
+                  <div className="pt-1 flex items-center justify-between text-xs text-[#d4af37]">
+                    <span className="font-semibold">Validated by Advisory Council</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </div>
                 </div>
-                <h3 className="font-bold text-sm text-gray-900 dark:text-white">
-                  Crisis Simulation: Regional Sahel Water Security & Energy Alliance
-                </h3>
-                <p className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
-                  Bilateral diplomatic framework negotiated across 6 member states to deploy decentralized solar irrigation.
-                </p>
-                <div className="pt-1 flex items-center justify-between text-xs text-emerald-500">
-                  <span className="font-semibold">Distinction Rating</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
+
+                <div className="p-4 rounded-xl border border-gray-200 dark:border-[#1f372a] bg-gray-50 dark:bg-[#121f18] hover:border-[#d4af37] transition-colors space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-bold">
+                      SIMULATION CAPSTONE
+                    </span>
+                    <Award className="w-4 h-4 text-emerald-500" />
+                  </div>
+                  <h3 className="font-bold text-sm text-gray-900 dark:text-white">
+                    Crisis Simulation: Regional Sahel Water Security & Energy Alliance
+                  </h3>
+                  <p className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
+                    Bilateral diplomatic framework negotiated across 6 member states to deploy decentralized solar irrigation.
+                  </p>
+                  <div className="pt-1 flex items-center justify-between text-xs text-emerald-500">
+                    <span className="font-semibold">Distinction Rating</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* 5. EXPERIENCE & GOVERNANCE ROLES CARD */}
-          <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-6 shadow-sm space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-gray-900 dark:text-white">Experience & Governance Roles</h2>
-              <button
-                onClick={() => setIsAddExpModalOpen(true)}
-                className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors flex items-center gap-1 text-xs font-semibold"
-              >
-                <Plus className="w-4 h-4 text-[#d4af37]" />
-                <span>Add position</span>
-              </button>
-            </div>
+          {(isOwnProfile || (activeProfile?.experiences && activeProfile.experiences.length > 0)) && (
+            <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-6 shadow-sm space-y-5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold text-gray-900 dark:text-white">Experience & Governance Roles</h2>
+                {isOwnProfile && (
+                  <button
+                    onClick={() => setIsAddExpModalOpen(true)}
+                    className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors flex items-center gap-1 text-xs font-semibold"
+                  >
+                    <Plus className="w-4 h-4 text-[#d4af37]" />
+                    <span>Add position</span>
+                  </button>
+                )}
+              </div>
 
-            <div className="space-y-6">
-              {(profile?.experiences || []).map((exp, idx) => (
-                <div key={exp.id || idx} className="flex gap-4 items-start group">
-                  <div className="w-12 h-12 rounded-xl bg-[#122119] border border-[#1f372a] flex items-center justify-center shrink-0 text-[#d4af37] font-bold">
-                    <Briefcase className="w-5 h-5 text-[#d4af37]" />
+              <div className="space-y-6">
+                {(activeProfile?.experiences || []).map((exp, idx) => (
+                  <div key={exp.id || idx} className="flex gap-4 items-start group">
+                    <div className="w-12 h-12 rounded-xl bg-[#122119] border border-[#1f372a] flex items-center justify-center shrink-0 text-[#d4af37] font-bold">
+                      <Briefcase className="w-5 h-5 text-[#d4af37]" />
+                    </div>
+
+                    <div className="flex-1 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-bold text-base text-gray-900 dark:text-white leading-tight">
+                          {exp.title}
+                        </h3>
+                        {isOwnProfile && (
+                          <button
+                            onClick={() => handleDeleteExperience(exp.id)}
+                            className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 p-1 transition-opacity"
+                            title="Remove position"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        {exp.company}
+                      </div>
+
+                      <div className="text-xs text-gray-500 dark:text-gray-400">
+                        {exp.startDate} – {exp.endDate || 'Present'} • {exp.location || 'Continental'}
+                      </div>
+
+                      {exp.description && (
+                        <p className="text-xs text-gray-600 dark:text-gray-400 pt-1 leading-relaxed">
+                          {exp.description}
+                        </p>
+                      )}
+                    </div>
                   </div>
-
-                  <div className="flex-1 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-bold text-base text-gray-900 dark:text-white leading-tight">
-                        {exp.title}
-                      </h3>
-                      <button
-                        onClick={() => handleDeleteExperience(exp.id)}
-                        className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 p-1 transition-opacity"
-                        title="Remove position"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {exp.company}
-                    </div>
-
-                    <div className="text-xs text-gray-500 dark:text-gray-400">
-                      {exp.startDate} – {exp.endDate || 'Present'} • {exp.location || 'Continental'}
-                    </div>
-
-                    {exp.description && (
-                      <p className="text-xs text-gray-600 dark:text-gray-400 pt-1 leading-relaxed">
-                        {exp.description}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* 6. EDUCATION & DIPLOMATIC CREDENTIALS CARD */}
-          <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-6 shadow-sm space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-gray-900 dark:text-white">Education & Diplomatic Training</h2>
-              <button
-                onClick={() => setIsAddEduModalOpen(true)}
-                className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors flex items-center gap-1 text-xs font-semibold"
-              >
-                <Plus className="w-4 h-4 text-[#d4af37]" />
-                <span>Add education</span>
-              </button>
-            </div>
+          {(isOwnProfile || (activeProfile?.educations && activeProfile.educations.length > 0)) && (
+            <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-6 shadow-sm space-y-5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold text-gray-900 dark:text-white">Education & Diplomatic Training</h2>
+                {isOwnProfile && (
+                  <button
+                    onClick={() => setIsAddEduModalOpen(true)}
+                    className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors flex items-center gap-1 text-xs font-semibold"
+                  >
+                    <Plus className="w-4 h-4 text-[#d4af37]" />
+                    <span>Add education</span>
+                  </button>
+                )}
+              </div>
 
-            <div className="space-y-6">
-              {(profile?.educations || []).map((edu, idx) => (
-                <div key={edu.id || idx} className="flex gap-4 items-start group">
-                  <div className="w-12 h-12 rounded-xl bg-[#122119] border border-[#1f372a] flex items-center justify-center shrink-0 text-[#d4af37]">
-                    <GraduationCap className="w-5 h-5 text-[#d4af37]" />
+              <div className="space-y-6">
+                {(activeProfile?.educations || []).map((edu, idx) => (
+                  <div key={edu.id || idx} className="flex gap-4 items-start group">
+                    <div className="w-12 h-12 rounded-xl bg-[#122119] border border-[#1f372a] flex items-center justify-center shrink-0 text-[#d4af37]">
+                      <GraduationCap className="w-5 h-5 text-[#d4af37]" />
+                    </div>
+
+                    <div className="flex-1 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-bold text-base text-gray-900 dark:text-white leading-tight">
+                          {edu.school}
+                        </h3>
+                        {isOwnProfile && (
+                          <button
+                            onClick={() => handleDeleteEducation(edu.id)}
+                            className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 p-1 transition-opacity"
+                            title="Remove education"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        {edu.degree}, {edu.fieldOfStudy}
+                      </div>
+
+                      <div className="text-xs text-gray-500 dark:text-gray-400">
+                        {edu.startYear} – {edu.endYear}
+                      </div>
+                    </div>
                   </div>
-
-                  <div className="flex-1 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-bold text-base text-gray-900 dark:text-white leading-tight">
-                        {edu.school}
-                      </h3>
-                      <button
-                        onClick={() => handleDeleteEducation(edu.id)}
-                        className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 p-1 transition-opacity"
-                        title="Remove education"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {edu.degree}, {edu.fieldOfStudy}
-                    </div>
-
-                    <div className="text-xs text-gray-500 dark:text-gray-400">
-                      {edu.startYear} – {edu.endYear}
-                    </div>
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* 7. SKILLS & PEER ENDORSEMENTS CARD */}
           <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-6 shadow-sm space-y-4">
@@ -708,41 +917,47 @@ export default function Profile() {
                 <h2 className="text-lg font-bold text-gray-900 dark:text-white">Skills & Peer Endorsements</h2>
                 <p className="text-xs text-gray-500 dark:text-gray-400">Validated competencies across the fellowship network</p>
               </div>
-              <button
-                onClick={() => setIsAddSkillModalOpen(true)}
-                className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors flex items-center gap-1 text-xs font-semibold"
-              >
-                <Plus className="w-4 h-4 text-[#d4af37]" />
-                <span>Add skill</span>
-              </button>
+              {isOwnProfile && (
+                <button
+                  onClick={() => setIsAddSkillModalOpen(true)}
+                  className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors flex items-center gap-1 text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4 text-[#d4af37]" />
+                  <span>Add skill</span>
+                </button>
+              )}
             </div>
 
-            <div className="space-y-3 pt-1">
-              {skillsList.map((skill, idx) => {
-                const count = endorsedSkills[skill] || (15 - idx * 2 > 0 ? 15 - idx * 2 : 5);
-                return (
-                  <div 
-                    key={idx}
-                    className="flex items-center justify-between p-3 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-200 dark:border-[#1f372a]"
-                  >
-                    <div>
-                      <span className="font-semibold text-sm text-gray-900 dark:text-white">{skill}</span>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                        Endorsed by <strong className="text-gray-700 dark:text-gray-300">{count} fellows</strong> in Cohort 4
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={() => handleEndorseSkill(skill)}
-                      className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 hover:border-[#d4af37] text-xs font-semibold text-gray-700 dark:text-gray-200 hover:text-[#d4af37] transition-colors flex items-center gap-1"
+            {skillsList.length > 0 ? (
+              <div className="space-y-3 pt-1">
+                {skillsList.map((skill, idx) => {
+                  const count = endorsedSkills[skill] || (15 - idx * 2 > 0 ? 15 - idx * 2 : 5);
+                  return (
+                    <div 
+                      key={idx}
+                      className="flex items-center justify-between p-3 rounded-xl bg-gray-50 dark:bg-[#121f18] border border-gray-200 dark:border-[#1f372a]"
                     >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                      <span>Endorse ({count})</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+                      <div>
+                        <span className="font-semibold text-sm text-gray-900 dark:text-white">{skill}</span>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                          Endorsed by <strong className="text-gray-700 dark:text-gray-300">{count} fellows</strong>
+                        </p>
+                      </div>
+
+                      <button
+                        onClick={() => handleEndorseSkill(skill)}
+                        className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 hover:border-[#d4af37] text-xs font-semibold text-gray-700 dark:text-gray-200 hover:text-[#d4af37] transition-colors flex items-center gap-1 cursor-pointer"
+                      >
+                        <ThumbsUp className="w-3.5 h-3.5" />
+                        <span>Endorse ({count})</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500 dark:text-gray-400">No skills listed yet.</p>
+            )}
           </div>
         </div>
 
@@ -753,56 +968,60 @@ export default function Profile() {
           <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-5 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-gray-900 dark:text-white">Public Profile & URL</span>
-              <Edit3 className="w-3.5 h-3.5 text-gray-400" />
+              {isOwnProfile && <Edit3 className="w-3.5 h-3.5 text-gray-400" />}
             </div>
             <p className="text-xs text-gray-500 font-mono break-all bg-gray-50 dark:bg-[#121f18] p-2.5 rounded-lg border border-gray-200 dark:border-[#1f372a]">
-              goldenmindsafrica.co.za/fellow/{profile?.name?.toLowerCase().replace(/\s+/g, '-') || 'fellow'}
+              {activeProfile?.id ? `${window.location.host}/profile/${activeProfile.id}` : `goldenmindsafrica.co.za/fellow/${activeProfile?.name?.toLowerCase().replace(/\s+/g, '-') || 'fellow'}`}
             </p>
             <button
               onClick={handleShareProfile}
-              className="w-full py-2 bg-gray-100 hover:bg-gray-200 dark:bg-[#122119] dark:hover:bg-[#1b3124] text-gray-800 dark:text-[#d4af37] border border-gray-200 dark:border-[#223d2d] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              className="w-full py-2 bg-gray-100 hover:bg-gray-200 dark:bg-[#122119] dark:hover:bg-[#1b3124] text-gray-800 dark:text-[#d4af37] border border-gray-200 dark:border-[#223d2d] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <LinkIcon className="w-3.5 h-3.5" />
               <span>Copy Public Link</span>
             </button>
           </div>
 
-          {/* People You May Know in Cohort 4 */}
+          {/* Fellows in Network (live Supabase profiles) */}
           <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-5 shadow-sm space-y-4">
             <div>
-              <h3 className="text-sm font-bold text-gray-900 dark:text-white">Fellows in Cohort 4</h3>
+              <h3 className="text-sm font-bold text-gray-900 dark:text-white">Fellows in Network</h3>
               <p className="text-xs text-gray-500 dark:text-gray-400">Expand your cross-border policy network</p>
             </div>
 
-            <div className="space-y-3.5">
-              {[
-                { id: 'f-1', name: 'Kofi Boateng', country: 'Ghana', track: 'Tech Sovereignty Lead', avatar: PRESET_AVATARS[1].url },
-                { id: 'f-2', name: 'Fatima Zahra', country: 'Morocco', track: 'AfCFTA Trade Fellow', avatar: PRESET_AVATARS[2].url },
-                { id: 'f-3', name: 'Thabo Mokoena', country: 'South Africa', track: 'Energy Transition Specialist', avatar: PRESET_AVATARS[3].url },
-                { id: 'f-4', name: 'Chiamaka Eze', country: 'Nigeria', track: 'Public Health Architect', avatar: PRESET_AVATARS[4].url },
-              ].map((f) => {
-                const isConn = !!connectedFellows[f.id];
-                return (
-                  <div key={f.id} className="flex items-center gap-3">
-                    <img src={f.avatar} alt={f.name} className="w-10 h-10 rounded-full object-cover shrink-0 border border-gray-200 dark:border-gray-800" />
-                    <div className="flex-1 min-w-0">
-                      <div className="font-semibold text-xs text-gray-900 dark:text-white truncate">{f.name}</div>
-                      <div className="text-[11px] text-gray-500 truncate">{f.track} • {f.country}</div>
+            {networkFellows.length > 0 ? (
+              <div className="space-y-3.5">
+                {networkFellows.map((f) => {
+                  const isConn = !!connectedFellows[f.id];
+                  return (
+                    <div key={f.id} className="flex items-center gap-3">
+                      <div
+                        onClick={() => navigate(f.id === user?.id ? '/profile' : `/profile/${f.id}`)}
+                        className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer group"
+                      >
+                        <img src={f.avatar} alt={f.name} className="w-10 h-10 rounded-full object-cover shrink-0 border border-gray-200 dark:border-gray-800" referrerPolicy="no-referrer" />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-semibold text-xs text-gray-900 dark:text-white truncate group-hover:text-[#d4af37] transition-colors">{f.name}</div>
+                          <div className="text-[11px] text-gray-500 truncate capitalize">{f.role}</div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => toggleConnect(f.id, f.name)}
+                        className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+                          isConn
+                            ? 'bg-gray-200 dark:bg-gray-800 text-gray-600 dark:text-gray-300'
+                            : 'border border-[#d4af37] text-[#d4af37] hover:bg-[#d4af37] hover:text-[#080d0a]'
+                        }`}
+                      >
+                        {isConn ? 'Pending' : '+ Connect'}
+                      </button>
                     </div>
-                    <button
-                      onClick={() => toggleConnect(f.id, f.name)}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors shrink-0 ${
-                        isConn
-                          ? 'bg-gray-200 dark:bg-gray-800 text-gray-600 dark:text-gray-300'
-                          : 'border border-[#d4af37] text-[#d4af37] hover:bg-[#d4af37] hover:text-[#080d0a]'
-                      }`}
-                    >
-                      {isConn ? 'Pending' : '+ Connect'}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500 dark:text-gray-400">No other fellows available yet.</p>
+            )}
           </div>
 
           {/* Diplomatic Accreditation Passport Card */}
@@ -822,53 +1041,66 @@ export default function Profile() {
             <div className="space-y-1.5 pt-1 text-xs">
               <div className="flex justify-between">
                 <span className="text-gray-400">Fellow:</span>
-                <span className="font-semibold text-white">{profile?.name || 'Amina Mensah'}</span>
+                <span className="font-semibold text-white">{activeProfile?.name || 'Fellow'}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-gray-400">Accreditation:</span>
-                <span className="font-semibold text-emerald-400">{profile?.cohort || 'Cohort 4'}</span>
+                <span className="text-gray-400">Role:</span>
+                <span className="font-semibold text-emerald-400 capitalize">{activeProfile?.role || 'Fellow'}</span>
               </div>
+              {activeProfile?.country && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Jurisdiction:</span>
+                  <span className="font-semibold text-white">{activeProfile.country}</span>
+                </div>
+              )}
               <div className="flex justify-between">
-                <span className="text-gray-400">Jurisdiction:</span>
-                <span className="font-semibold text-white">{profile?.country || 'Rwanda'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-400">ID Hash:</span>
-                <span className="font-mono text-[10px] text-gray-400">GMA-2026-AFR-0941</span>
+                <span className="text-gray-400">ID:</span>
+                <span className="font-mono text-[10px] text-gray-400">{(activeProfile?.id || '').slice(0, 12).toUpperCase() || 'GMA-FELLOW'}</span>
               </div>
             </div>
 
-            <button
-              onClick={() => {
-                toast.success('Official Fellow Dossier PDF generated!');
-              }}
-              className="w-full py-2.5 bg-[#d4af37] hover:bg-amber-400 text-[#080d0a] font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-all shadow-md"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download Official Fellow Dossier</span>
-            </button>
+            {isOwnProfile && (
+              <button
+                onClick={() => {
+                  toast.success('Official Fellow Dossier PDF generated!');
+                }}
+                className="w-full py-2.5 bg-[#d4af37] hover:bg-amber-400 text-[#080d0a] font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-all shadow-md"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Official Fellow Dossier</span>
+              </button>
+            )}
           </div>
 
           {/* Quick Shortcuts to Fellowship Hubs */}
           <div className="bg-white dark:bg-[#0d1612] rounded-2xl border border-gray-200 dark:border-[#1d3326] p-5 shadow-sm space-y-2.5 text-xs">
             <span className="font-bold text-gray-900 dark:text-white block mb-1">Quick Hub Shortcuts</span>
+            {isOwnProfile && (
+              <button
+                onClick={() => navigate('/onboarding')}
+                className="w-full text-left py-1.5 text-gray-600 dark:text-gray-400 hover:text-[#d4af37] flex items-center justify-between cursor-pointer"
+              >
+                <span>Review Institutional Onboarding</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            )}
             <button
-              onClick={() => navigate('/onboarding')}
-              className="w-full text-left py-1.5 text-gray-600 dark:text-gray-400 hover:text-[#d4af37] flex items-center justify-between"
+              onClick={() => navigate('/pan-african-network/fellows')}
+              className="w-full text-left py-1.5 text-gray-600 dark:text-gray-400 hover:text-[#d4af37] flex items-center justify-between cursor-pointer"
             >
-              <span>Review Institutional Onboarding</span>
+              <span>Fellow Directory</span>
               <ExternalLink className="w-3 h-3" />
             </button>
             <button
               onClick={() => navigate('/mentorship')}
-              className="w-full text-left py-1.5 text-gray-600 dark:text-gray-400 hover:text-[#d4af37] flex items-center justify-between"
+              className="w-full text-left py-1.5 text-gray-600 dark:text-gray-400 hover:text-[#d4af37] flex items-center justify-between cursor-pointer"
             >
               <span>Mentor Matching</span>
               <ExternalLink className="w-3 h-3" />
             </button>
             <button
               onClick={() => navigate('/knowledge')}
-              className="w-full text-left py-1.5 text-gray-600 dark:text-gray-400 hover:text-[#d4af37] flex items-center justify-between"
+              className="w-full text-left py-1.5 text-gray-600 dark:text-gray-400 hover:text-[#d4af37] flex items-center justify-between cursor-pointer"
             >
               <span>Knowledge Vault</span>
               <ExternalLink className="w-3 h-3" />
@@ -878,7 +1110,7 @@ export default function Profile() {
       </div>
 
       {/* ================= MODAL 1: EDIT PROFILE MODAL ================= */}
-      {isEditProfileOpen && (
+      {isOwnProfile && isEditProfileOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white dark:bg-[#0d1612] border border-gray-200 dark:border-[#1f372a] rounded-2xl max-w-2xl w-full p-6 sm:p-8 space-y-6 shadow-2xl relative my-8">
             <button
@@ -1023,7 +1255,7 @@ export default function Profile() {
       )}
 
       {/* ================= MODAL 2: CHANGE PROFILE PHOTO MODAL ================= */}
-      {isPhotoModalOpen && (
+      {isOwnProfile && isPhotoModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#0d1612] border border-gray-200 dark:border-[#1f372a] rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative">
             <button
@@ -1080,7 +1312,7 @@ export default function Profile() {
       )}
 
       {/* ================= MODAL 3: CHANGE COVER BANNER MODAL ================= */}
-      {isCoverModalOpen && (
+      {isOwnProfile && isCoverModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#0d1612] border border-gray-200 dark:border-[#1f372a] rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative">
             <button
@@ -1137,7 +1369,7 @@ export default function Profile() {
       )}
 
       {/* ================= MODAL 4: CONTACT INFO MODAL ================= */}
-      {isContactModalOpen && (
+      {isOwnProfile && isContactModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#0d1612] border border-gray-200 dark:border-[#1f372a] rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl relative">
             <button
@@ -1198,7 +1430,7 @@ export default function Profile() {
       )}
 
       {/* ================= MODAL 5: ADD EXPERIENCE MODAL ================= */}
-      {isAddExpModalOpen && (
+      {isOwnProfile && isAddExpModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#0d1612] border border-gray-200 dark:border-[#1f372a] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl relative">
             <button
@@ -1290,7 +1522,7 @@ export default function Profile() {
       )}
 
       {/* ================= MODAL 6: ADD EDUCATION MODAL ================= */}
-      {isAddEduModalOpen && (
+      {isOwnProfile && isAddEduModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#0d1612] border border-gray-200 dark:border-[#1f372a] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl relative">
             <button
@@ -1382,7 +1614,7 @@ export default function Profile() {
       )}
 
       {/* ================= MODAL 7: ADD SKILL MODAL ================= */}
-      {isAddSkillModalOpen && (
+      {isOwnProfile && isAddSkillModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#0d1612] border border-gray-200 dark:border-[#1f372a] rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl relative">
             <button
@@ -1427,7 +1659,7 @@ export default function Profile() {
       )}
 
       {/* ================= MODAL 8: OPEN TO COLLABORATION MODAL ================= */}
-      {isOpenToModalOpen && (
+      {isOwnProfile && isOpenToModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#0d1612] border border-gray-200 dark:border-[#1f372a] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl relative">
             <button

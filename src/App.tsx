@@ -96,6 +96,7 @@ export default function App() {
 
                 {/* User Settings & Profile */}
                 <Route path="profile" element={<Profile />} />
+                <Route path="profile/:fellowId" element={<Profile />} />
                 <Route path="settings" element={<Settings />} />
 
                 {/* Legacy / Other Routes */}

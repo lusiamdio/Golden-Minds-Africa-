@@ -118,48 +118,51 @@ export async function reportModerationViolation(
   result: ModerationResult
 ) {
   try {
-    // 1. Submit incident report to local storage so super admin is alerted
-    const savedReports = localStorage.getItem('gma_admin_incident_reports');
-    const reports = savedReports ? JSON.parse(savedReports) : [];
-    
-    const newReport = {
-      id: `rep-ai-${Date.now()}`,
-      targetName: authorName,
-      reporterName: `Content Moderation Service`,
-      description: `AUTOMATED SYSTEM REPORT: Flagged ${contentType} titled "${title}". Category: [${result.category}]. Confidence: ${(result.confidence * 100).toFixed(0)}%. Reason: ${result.reason}`,
-      channel: `Content Moderator [${contentType}]`,
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
-      status: 'Pending' as const
-    };
+    const { data: authData } = await supabase.auth.getUser();
+    const userId = authData?.user?.id || null;
 
-    localStorage.setItem('gma_admin_incident_reports', JSON.stringify([newReport, ...reports]));
+    const description = `AUTOMATED SYSTEM REPORT: Flagged ${contentType} titled "${title}". Category: [${result.category}]. Confidence: ${(result.confidence * 100).toFixed(0)}%. Reason: ${result.reason}`;
 
-    // 2. Add as dynamic audit log
-    const savedAudits = localStorage.getItem('gma_admin_audit_logs');
-    const audits = savedAudits ? JSON.parse(savedAudits) : [];
-    const newAudit = {
-      id: `l-ai-${Date.now()}`,
-      adminName: 'Moderation Desk',
+    const { data: insertedReport, error: reportError } = await supabase
+      .from('incident_reports')
+      .insert({
+        reporter_id: userId,
+        target_name: authorName,
+        reporter_name: 'Content Moderation Service',
+        description,
+        channel: `Content Moderator [${contentType}]`,
+        status: 'Pending',
+      })
+      .select('id')
+      .maybeSingle();
+
+    if (reportError) {
+      console.warn('Could not persist incident report to Supabase:', reportError.message);
+    }
+
+    const { error: auditError } = await supabase.from('audit_logs').insert({
+      actor_id: userId,
+      admin_name: 'Moderation Desk',
       action: `Auto-flagged content item: ${title} (Confidence: ${(result.confidence * 100).toFixed(0)}%)`,
       target: contentId,
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      category: 'Moderation' as const
-    };
-    localStorage.setItem('gma_admin_audit_logs', JSON.stringify([newAudit, ...audits]));
+      category: 'Moderation',
+    });
 
-    // 3. Dispatch global browser alert/notification event for real-time alerting
-    const alertEvent = new CustomEvent('gma-ai-moderator-alert', { 
-      detail: { 
-        id: newReport.id, 
-        authorName, 
-        contentType, 
-        title, 
+    if (auditError) {
+      console.warn('Could not persist audit log to Supabase:', auditError.message);
+    }
+
+    const alertEvent = new CustomEvent('gma-ai-moderator-alert', {
+      detail: {
+        id: insertedReport?.id || `rep-mod-${Date.now()}`,
+        authorName,
+        contentType,
+        title,
         reason: result.reason,
-        category: result.category
-      } 
+        category: result.category,
+      },
     });
     window.dispatchEvent(alertEvent);
-
   } catch (err) {
     console.error('Failed to report violation:', err);
   }

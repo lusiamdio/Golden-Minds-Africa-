@@ -6,7 +6,7 @@ import { ai } from '../lib/gemini';
 import Markdown from 'react-markdown';
 import KnowledgeGraph from './KnowledgeGraph';
 
-const MOCK_RESOURCES = [];
+const VAULT_RESOURCES = [];
 
 
 function KnowledgeVaultMain() {
@@ -24,7 +24,7 @@ function KnowledgeVaultMain() {
       if (searchMode === 'internal') {
         const response = await ai.models.generateContent({
           model: 'gemini-2.5-flash',
-          contents: `Based on the following resources: ${JSON.stringify(MOCK_RESOURCES)}. Answer the user's query: "${searchQuery}". Provide a concise summary and recommend which resources to look at.`
+          contents: `Based on the following resources: ${JSON.stringify(VAULT_RESOURCES)}. Answer the user's query: "${searchQuery}". Provide a concise summary and recommend which resources to look at.`
         });
         setAiSummary(response.text);
       } else {
@@ -171,7 +171,7 @@ function KnowledgeVaultMain() {
         {/* Results */}
         <div className="lg:col-span-3 space-y-3 sm:space-y-4">
           <div className="flex items-center justify-between text-xs sm:text-sm text-gray-500">
-            <span>Showing {MOCK_RESOURCES.length} resources</span>
+            <span>Showing {VAULT_RESOURCES.length} resources</span>
             <select className="bg-transparent border-none focus:ring-0 cursor-pointer font-medium text-gray-700 dark:text-gray-300 text-xs sm:text-sm">
               <option>Most Relevant</option>
               <option>Newest First</option>
@@ -180,7 +180,7 @@ function KnowledgeVaultMain() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-            {MOCK_RESOURCES.map(resource => (
+            {VAULT_RESOURCES.map(resource => (
               <div 
                 key={resource.id} 
                 onClick={() => navigate('/knowledge/doc/policy-framework-2026')}

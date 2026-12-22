@@ -44,7 +44,7 @@ export default function LectureRoom() {
     messages: []
   };
 
-  // Merge static MOCK_PARTICIPANTS with dynamic real-time activeFellows
+  // Merge static roomParticipants with dynamic real-time activeFellows
   const baseParticipants = room.participants || [];
   const activeFellowsList = Object.values(activeFellows).map(f => ({
     id: f.userId,
@@ -55,10 +55,10 @@ export default function LectureRoom() {
   }));
 
   // Deduplicate by name or ID
-  const MOCK_PARTICIPANTS = [...activeFellowsList];
+  const roomParticipants = [...activeFellowsList];
   baseParticipants.forEach(bp => {
-    if (!MOCK_PARTICIPANTS.some(p => p.name.toLowerCase() === bp.name.toLowerCase())) {
-      MOCK_PARTICIPANTS.push({
+    if (!roomParticipants.some(p => p.name.toLowerCase() === bp.name.toLowerCase())) {
+      roomParticipants.push({
         id: bp.id,
         name: bp.name,
         role: bp.role || 'Fellow Student',
@@ -554,7 +554,7 @@ export default function LectureRoom() {
                       className="bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-[#ff4e00]"
                     >
                       <option value="Everyone">Everyone</option>
-                      {MOCK_PARTICIPANTS.filter((p: any) => p.name !== 'You').map((p: any) => (
+                      {roomParticipants.filter((p: any) => p.name !== 'You').map((p: any) => (
                         <option key={p.id} value={p.name}>{p.name} ({p.role || 'Fellow'})</option>
                       ))}
                     </select>
@@ -819,11 +819,11 @@ export default function LectureRoom() {
               <TabsContent value="participants" className="m-0 h-full overflow-y-auto">
                 <div className="space-y-4">
                   <div className="flex items-center justify-between text-sm text-gray-400 mb-4">
-                    <span>In Room ({MOCK_PARTICIPANTS.length})</span>
+                    <span>In Room ({roomParticipants.length})</span>
                     <button className="text-[#ff4e00] hover:text-[#ff6a00]">Mute All</button>
                   </div>
                   
-                  {MOCK_PARTICIPANTS.map(p => (
+                  {roomParticipants.map(p => (
                     <div key={p.id} className="flex items-center justify-between py-2">
                       <div className="flex items-center gap-3">
                         <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white ${p.isMe ? 'bg-[#ff4e00]' : 'bg-gray-700'}`}>
@@ -883,7 +883,7 @@ export default function LectureRoom() {
                         className="w-full bg-[#1c1c1e] border border-gray-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-red-500"
                       >
                         <option value="">-- Choose Offender --</option>
-                        {MOCK_PARTICIPANTS.map((p) => (
+                        {roomParticipants.map((p) => (
                           <option key={p.id} value={p.name}>
                             {p.name} ({p.role})
                           </option>
@@ -930,14 +930,14 @@ export default function LectureRoom() {
             <div className="p-4 border-b border-gray-800 flex justify-between items-center bg-[#141414]">
               <h3 className="text-white font-bold flex items-center gap-2">
                 <Users className="w-5 h-5 text-[#ff4e00]" />
-                Participants ({MOCK_PARTICIPANTS.length})
+                Participants ({roomParticipants.length})
               </h3>
               <button onClick={() => setShowParticipantsPopup(false)} className="text-gray-400 hover:text-white">
                 &times;
               </button>
             </div>
             <div className="p-2 max-h-96 overflow-y-auto">
-              {MOCK_PARTICIPANTS.map(p => (
+              {roomParticipants.map(p => (
                 <div key={p.id} className="flex items-center justify-between p-3 hover:bg-gray-800/50 rounded-xl transition-colors">
                   <div className="flex items-center gap-3">
                     <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shadow-inner ${p.isMe ? 'bg-gradient-to-br from-[#ff4e00] to-[#ff6a00]' : 'bg-gradient-to-br from-gray-700 to-gray-800'}`}>
@@ -1020,7 +1020,7 @@ export default function LectureRoom() {
           >
             <Users className="w-4 h-4 sm:w-5 sm:h-5" />
             <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[8px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-              {MOCK_PARTICIPANTS.length}
+              {roomParticipants.length}
             </span>
           </button>
         </div>

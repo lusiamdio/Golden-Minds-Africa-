@@ -1,103 +1,99 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { BookOpen, Download, FileText, Share2, ExternalLink, ArrowRight, CheckCircle2, X } from 'lucide-react';
-import afcftaCoverImage from '../assets/images/122a2330.jpg';
+import { BookOpen, Download, FileText, ArrowRight, X } from 'lucide-react';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { PROGRAMME_PDF_URL } from '../data/fellowshipSchedule';
 
 interface Article {
   id: string;
   title: string;
-  category: 'policy' | 'research' | 'news' | 'podcast';
+  category: string;
   author: string;
   date: string;
   readTime: string;
-  downloadablePdf?: string;
   excerpt: string;
   content: string;
-  image: string;
 }
 
-const ARTICLES: Article[] = [
-  {
-    id: 'afcfta-2026',
-    title: 'The AfCFTA Youth Trade Manifesto: Unlocking $3.4 Trillion in Intra-African Commerce',
-    category: 'policy',
-    author: 'Lusimanadio Soki Simao & Research Bureau',
-    date: 'January 18, 2026',
-    readTime: '12 min read',
-    downloadablePdf: 'AfCFTA_Youth_Trade_Manifesto_2026.pdf',
-    image: afcftaCoverImage,
-    excerpt: 'Comprehensive policy blueprint analyzing tariff exemptions, cross-border digital payment interoperability, and youth supply-chain incubators under the AfCFTA.',
-    content: `The African Continental Free Trade Area represents the world's largest free trade zone by number of participating countries. This policy report examines how youth-owned enterprises can leverage simplified trade regimes, pan-African digital payment systems (PAPSS), and localized value chains to accelerate economic sovereignty.`
-  },
-  {
-    id: 'ai-ethics-africa',
-    title: 'Pan-African AI Governance Framework: Protecting Data Sovereignty in the Age of LLMs',
-    category: 'research',
-    author: 'Prof. Kwame Mensah',
-    date: 'February 2, 2026',
-    readTime: '15 min read',
-    downloadablePdf: 'AI_Governance_Africa_Framework.pdf',
-    image: 'https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=800&h=600&fit=crop&q=80',
-    excerpt: 'Examining the ethical deployment of artificial intelligence, open-source language models for African indigenous languages, and critical data infrastructure security.',
-    content: `As artificial intelligence rewrites global industry, African nations must build indigenous computing capacity and privacy legislation. This paper presents actionable regulatory guidelines for member states of the African Union.`
-  },
-  {
-    id: 'congo-basin-minerals',
-    title: 'Congo Basin Critical Minerals & Green Transition Diplomacy Whitepaper',
-    category: 'policy',
-    author: 'Dr. Amina Diop & ECCAS Bureau',
-    date: 'February 20, 2026',
-    readTime: '10 min read',
-    downloadablePdf: 'Congo_Basin_Critical_Minerals_Diplomacy.pdf',
-    image: 'https://images.unsplash.com/photo-1455390582262-044cdead277a?w=800&h=600&fit=crop&q=80',
-    excerpt: 'Structuring sovereign mineral refining cartels, community benefit agreements, and rainforest preservation treaties across Central Africa.',
-    content: `Central Africa holds over 70% of the world's cobalt and critical battery minerals. This study proposes a unified regional pricing mechanism and in-continent value addition mandates.`
-  }
-];
-
 export default function NewsroomAndResearch() {
-  const [activeCategory, setActiveCategory] = useState<'all' | 'policy' | 'research' | 'news'>('all');
+  const [activeCategory, setActiveCategory] = useState<'all' | 'policy' | 'research'>('all');
+  const [articles, setArticles] = useState<Article[]>([]);
+  const [loading, setLoading] = useState(true);
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
-  const [downloadSuccess, setDownloadSuccess] = useState(false);
 
-  const filteredArticles = activeCategory === 'all'
-    ? ARTICLES
-    : ARTICLES.filter(a => a.category === activeCategory);
+  useEffect(() => {
+    let active = true;
+    const loadPublications = async () => {
+      if (!isSupabaseConfigured) {
+        if (active) setLoading(false);
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('posts')
+          .select('id, title, content, tags, type, created_at, profiles:author_id(full_name)')
+          .in('type', ['publication', 'policy', 'research'])
+          .order('created_at', { ascending: false })
+          .limit(20);
 
-  const handleDownload = (pdfName: string) => {
-    setDownloadSuccess(true);
-    setTimeout(() => {
-      setDownloadSuccess(false);
-    }, 3000);
-  };
+        if (!active) return;
+        if (!error && data) {
+          setArticles(
+            data.map((row: any) => ({
+              id: row.id,
+              title: row.title,
+              category: row.type === 'research' ? 'research' : 'policy',
+              author: row.profiles?.full_name || 'Golden Minds Research Desk',
+              date: new Date(row.created_at).toLocaleDateString('en-GB', {
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+              }),
+              readTime: `${Math.max(1, Math.ceil((row.content || '').split(/\s+/).length / 200))} min read`,
+              excerpt: (row.content || '').slice(0, 220),
+              content: row.content || '',
+            }))
+          );
+        }
+      } catch (err) {
+        console.warn('Publications load notice:', err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadPublications();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const filteredArticles =
+    activeCategory === 'all' ? articles : articles.filter((a) => a.category === activeCategory);
 
   return (
     <section id="newsroom" className="py-24 px-6 relative bg-[#08080A] overflow-hidden">
       <div className="container mx-auto max-w-7xl relative z-10">
-        
-        {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto mb-16">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#D4AF37]/15 text-[#D4AF37] text-xs font-semibold uppercase tracking-widest mb-3">
-            <BookOpen className="w-3.5 h-3.5" /> Policy Research & Knowledge Hub
+            <BookOpen className="w-3.5 h-3.5" /> Policy Research &amp; Knowledge Hub
           </div>
           <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-white">
-            Publications & <span className="text-gold-gradient">Research Papers</span>
+            Publications &amp; <span className="text-gold-gradient">Research Papers</span>
           </h2>
           <p className="text-gray-400 mt-4 text-base md:text-lg">
-            Peer-reviewed constitutional whitepapers, parliamentary policy briefs, economic reports, and diplomatic essays informing decision-makers across Africa.
+            Peer-reviewed whitepapers, policy briefs, and diplomatic essays published directly from the Golden Minds Africa fellowship repository.
           </p>
 
-          {/* Filter Bar */}
           <div className="flex flex-wrap items-center justify-center gap-2 mt-8">
             {[
               { id: 'all', label: 'All Publications' },
               { id: 'policy', label: 'Policy Briefs' },
-              { id: 'research', label: 'Research Whitepapers' }
+              { id: 'research', label: 'Research Papers' },
             ].map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setActiveCategory(tab.id as any)}
-                className={`px-5 py-2 rounded-full text-xs font-semibold uppercase tracking-wider transition-all border ${
+                className={`px-5 py-2 rounded-full text-xs font-semibold uppercase tracking-wider transition-all border cursor-pointer ${
                   activeCategory === tab.id
                     ? 'bg-gradient-to-r from-[#D4AF37] to-[#B8860B] text-black border-transparent font-bold shadow-md'
                     : 'bg-white/5 text-gray-300 border-white/10 hover:bg-white/10 hover:text-white'
@@ -109,91 +105,72 @@ export default function NewsroomAndResearch() {
           </div>
         </div>
 
-        {/* Featured Big Article Magazine Banner */}
-        <div className="glass-card-gold rounded-3xl p-8 md:p-12 mb-12 border border-white/15 shadow-2xl relative overflow-hidden">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7 space-y-4">
-              <span className="px-3.5 py-1 bg-[#D4AF37] text-black text-xs font-bold uppercase tracking-wider rounded-full">
-                Featured Lead Policy Report
-              </span>
-              <h3 className="text-2xl sm:text-4xl font-serif font-bold text-white leading-tight">
-                {ARTICLES[0].title}
-              </h3>
-              <p className="text-gray-300 text-sm md:text-base leading-relaxed">
-                {ARTICLES[0].excerpt}
-              </p>
-              <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400 font-medium pt-2">
-                <span>Author: <strong className="text-white">{ARTICLES[0].author}</strong></span>
-                <span>•</span>
-                <span>Published: {ARTICLES[0].date}</span>
-                <span>•</span>
-                <span>{ARTICLES[0].readTime}</span>
-              </div>
-              <div className="pt-4 flex flex-wrap gap-3">
-                <button
-                  onClick={() => setSelectedArticle(ARTICLES[0])}
-                  className="px-6 py-3 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#B8860B] text-black font-bold text-xs uppercase tracking-wider shadow-lg flex items-center gap-2"
-                >
-                  Read Policy Paper <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => handleDownload(ARTICLES[0].downloadablePdf!)}
-                  className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase tracking-wider border border-white/15 flex items-center gap-2"
-                >
-                  <Download className="w-4 h-4 text-[#D4AF37]" /> Download Official PDF
-                </button>
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 relative rounded-2xl overflow-hidden aspect-[4/3] border border-white/10">
-              <img
-                src={ARTICLES[0].image}
-                alt={ARTICLES[0].title}
-                className="w-full h-full object-cover filter saturate-[0.9]"
-              />
-            </div>
+        {/* Official Fellowship Programme PDF Download Banner */}
+        <div className="glass-card-gold rounded-3xl p-8 md:p-10 mb-12 border border-white/15 shadow-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <span className="px-3.5 py-1 bg-[#D4AF37] text-black text-xs font-bold uppercase tracking-wider rounded-full">
+              Official Programme Dossier
+            </span>
+            <h3 className="text-2xl sm:text-3xl font-serif font-bold text-white">
+              Golden Minds Africa Fellowship Programme (2026)
+            </h3>
+            <p className="text-gray-300 text-sm leading-relaxed">
+              Download the complete 2026 curriculum guide covering all 6 modules, 18 live sessions, the six fellowship capabilities, and the final Leadership Brief deliverable.
+            </p>
           </div>
+          <a
+            href={PROGRAMME_PDF_URL}
+            download="golden-minds-fellowship.pdf"
+            className="px-6 py-3 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#B8860B] text-black font-bold text-xs uppercase tracking-wider shadow-lg inline-flex items-center gap-2 shrink-0"
+          >
+            <Download className="w-4 h-4" /> Download Programme PDF
+          </a>
         </div>
 
-        {/* Articles List Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          {filteredArticles.slice(1).map((art) => (
-            <motion.div
-              key={art.id}
-              whileHover={{ y: -6 }}
-              className="glass-card rounded-3xl p-8 border border-white/10 hover:border-white/30 transition-all flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-center justify-between text-xs font-semibold text-[#D4AF37] uppercase mb-3">
-                  <span>{art.category}</span>
-                  <span className="text-gray-400">{art.date}</span>
+        {loading ? (
+          <div className="text-center py-12 text-gray-400 text-sm">Loading published papers...</div>
+        ) : filteredArticles.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-white/15 bg-white/[0.02] p-12 text-center space-y-3">
+            <FileText className="w-10 h-10 text-gray-500 mx-auto" />
+            <h3 className="text-xl font-serif font-bold text-white">No published papers yet</h3>
+            <p className="text-sm text-gray-400 max-w-md mx-auto">
+              Fellowship policy briefs and research papers published by fellows and faculty will appear here automatically.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {filteredArticles.map((art) => (
+              <motion.div
+                key={art.id}
+                whileHover={{ y: -6 }}
+                className="glass-card rounded-3xl p-8 border border-white/10 hover:border-white/30 transition-all flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-center justify-between text-xs font-semibold text-[#D4AF37] uppercase mb-3">
+                    <span>{art.category}</span>
+                    <span className="text-gray-400">{art.date}</span>
+                  </div>
+                  <h3 className="text-xl font-serif font-bold text-white mb-3">{art.title}</h3>
+                  <p className="text-sm text-gray-300 leading-relaxed mb-6 line-clamp-3">
+                    {art.excerpt}
+                  </p>
                 </div>
 
-                <h3 className="text-2xl font-serif font-bold text-white mb-3">{art.title}</h3>
-                <p className="text-sm text-gray-300 leading-relaxed mb-6">{art.excerpt}</p>
-              </div>
-
-              <div className="pt-4 flex items-center justify-between">
-                <button
-                  onClick={() => setSelectedArticle(art)}
-                  className="text-xs font-bold text-[#D4AF37] uppercase tracking-wider flex items-center gap-1.5"
-                >
-                  Read Publication <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => handleDownload(art.downloadablePdf!)}
-                  className="p-2.5 rounded-xl bg-white/5 hover:bg-[#D4AF37] hover:text-black text-gray-300 transition-colors"
-                  title="Download PDF"
-                >
-                  <Download className="w-4 h-4" />
-                </button>
-              </div>
-            </motion.div>
-          ))}
-        </div>
+                <div className="pt-4 border-t border-white/10 flex items-center justify-between">
+                  <span className="text-xs text-gray-400">{art.author}</span>
+                  <button
+                    onClick={() => setSelectedArticle(art)}
+                    className="text-xs font-bold text-[#D4AF37] uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                  >
+                    Read <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Article Viewer Modal */}
       <AnimatePresence>
         {selectedArticle && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
@@ -205,7 +182,7 @@ export default function NewsroomAndResearch() {
             >
               <button
                 onClick={() => setSelectedArticle(null)}
-                className="absolute top-6 right-6 p-2 rounded-full bg-white/10 hover:bg-white/20 text-gray-300"
+                className="absolute top-6 right-6 p-2 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -219,27 +196,18 @@ export default function NewsroomAndResearch() {
                 </h2>
                 <div className="text-xs text-gray-400 flex items-center gap-3">
                   <span>Author: {selectedArticle.author}</span>
-                  <span>•</span>
-                  <span>Date: {selectedArticle.date}</span>
+                  <span>·</span>
+                  <span>{selectedArticle.date}</span>
+                  <span>·</span>
+                  <span>{selectedArticle.readTime}</span>
                 </div>
-
-                <div className="pt-4 space-y-4 text-gray-300 text-sm md:text-base leading-relaxed">
-                  <p>{selectedArticle.content}</p>
-                  <p>
-                    For full technical data, econometric projections, and legislative amendment clauses, download the complete peer-reviewed policy manuscript below.
-                  </p>
+                <div className="pt-4 space-y-4 text-gray-300 text-sm md:text-base leading-relaxed whitespace-pre-wrap">
+                  {selectedArticle.content}
                 </div>
-
-                <div className="pt-6 flex items-center justify-between">
-                  <button
-                    onClick={() => handleDownload(selectedArticle.downloadablePdf!)}
-                    className="px-6 py-3 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#B8860B] text-black font-bold text-xs uppercase tracking-wider flex items-center gap-2"
-                  >
-                    <Download className="w-4 h-4" /> Download Full PDF Report
-                  </button>
+                <div className="pt-6 flex justify-end">
                   <button
                     onClick={() => setSelectedArticle(null)}
-                    className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase"
+                    className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase cursor-pointer"
                   >
                     Close Document
                   </button>
@@ -247,21 +215,6 @@ export default function NewsroomAndResearch() {
               </div>
             </motion.div>
           </div>
-        )}
-      </AnimatePresence>
-
-      {/* Download Toast Notification */}
-      <AnimatePresence>
-        {downloadSuccess && (
-          <motion.div
-            initial={{ opacity: 0, y: 50 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 px-6 py-3.5 rounded-full bg-[#13294B] border border-white/20 text-white shadow-2xl flex items-center gap-3 text-sm font-medium"
-          >
-            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-            <span>Policy PDF Download Initiated. Check your downloads.</span>
-          </motion.div>
         )}
       </AnimatePresence>
     </section>

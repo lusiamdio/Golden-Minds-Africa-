@@ -18,8 +18,12 @@ import {
   FileText,
   Layers,
   Target,
+  ExternalLink,
+  Play,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useAuth } from '../contexts/AuthContext';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   CURRICULUM_MODULES,
   FELLOWSHIP_CURRICULUM,
@@ -36,11 +40,6 @@ import {
   parseLocalDate,
 } from '../data/fellowshipSchedule';
 
-const PROGRESS_KEY = 'gma_fellowship_progress_v2';
-const BOOKMARKS_KEY = 'gma_fellowship_bookmarks_v2';
-const NOTES_KEY = 'gma_fellowship_notes_v2';
-const BRIEF_CHECKLIST_KEY = 'gma_brief_checklist_v2';
-
 interface SessionProgress {
   read: boolean;
   quizScore: number; // 0-100
@@ -50,16 +49,6 @@ interface SessionProgress {
 type ProgressMap = Record<string, SessionProgress>;
 type NotesMap = Record<string, string>;
 type ChecklistMap = Record<string, boolean>;
-
-function readJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
 
 function getSessionCompletion(prog?: SessionProgress): number {
   if (!prog) return 0;
@@ -135,14 +124,15 @@ function downloadProgrammePdf() {
 }
 
 function LearningHubMain() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { weekId } = useParams();
 
-  const [progress, setProgress] = useState<ProgressMap>(() => readJson(PROGRESS_KEY, {}));
-  const [bookmarks, setBookmarks] = useState<string[]>(() => readJson(BOOKMARKS_KEY, []));
-  const [notes, setNotes] = useState<NotesMap>(() => readJson(NOTES_KEY, {}));
-  const [checklist, setChecklist] = useState<ChecklistMap>(() => readJson(BRIEF_CHECKLIST_KEY, {}));
+  const [progress, setProgress] = useState<ProgressMap>({});
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [notes, setNotes] = useState<NotesMap>({});
+  const [checklist, setChecklist] = useState<ChecklistMap>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedModules, setExpandedModules] = useState<Record<number, boolean>>(() => {
     const initial: Record<number, boolean> = { 1: true, 2: true };
@@ -154,10 +144,67 @@ function LearningHubMain() {
   });
 
   useEffect(() => {
-    setProgress(readJson(PROGRESS_KEY, {}));
-    setBookmarks(readJson(BOOKMARKS_KEY, []));
-    setNotes(readJson(NOTES_KEY, {}));
-  }, [location.pathname]);
+    let active = true;
+    if (!user?.id || !isSupabaseConfigured) {
+      setProgress({});
+      setBookmarks([]);
+      setNotes({});
+      setChecklist({});
+      return;
+    }
+
+    const loadLearningData = async () => {
+      try {
+        const [progRes, bmRes, noteRes, checkRes] = await Promise.all([
+          supabase.from('learning_progress').select('session_id, is_read, quiz_score, quiz_attempted').eq('user_id', user.id),
+          supabase.from('user_bookmarks').select('session_id').eq('user_id', user.id),
+          supabase.from('user_notes').select('session_id, content').eq('user_id', user.id),
+          supabase.from('brief_checklists').select('item_key, checked').eq('user_id', user.id),
+        ]);
+
+        if (!active) return;
+
+        if (!progRes.error && progRes.data) {
+          const map: ProgressMap = {};
+          progRes.data.forEach((row: any) => {
+            map[row.session_id] = {
+              read: Boolean(row.is_read),
+              quizScore: Number(row.quiz_score || 0),
+              quizAttempted: Boolean(row.quiz_attempted),
+            };
+          });
+          setProgress(map);
+        }
+
+        if (!bmRes.error && bmRes.data) {
+          setBookmarks(bmRes.data.map((row: any) => row.session_id));
+        }
+
+        if (!noteRes.error && noteRes.data) {
+          const map: NotesMap = {};
+          noteRes.data.forEach((row: any) => {
+            map[row.session_id] = row.content || '';
+          });
+          setNotes(map);
+        }
+
+        if (!checkRes.error && checkRes.data) {
+          const map: ChecklistMap = {};
+          checkRes.data.forEach((row: any) => {
+            map[row.item_key] = Boolean(row.checked);
+          });
+          setChecklist(map);
+        }
+      } catch (err) {
+        console.warn('Learning Hub Supabase sync notice:', err);
+      }
+    };
+
+    loadLearningData();
+    return () => {
+      active = false;
+    };
+  }, [user?.id, location.pathname]);
 
   const activeTab: 'modules' | 'capabilities' | 'vault' | 'search' = useMemo(() => {
     if (location.pathname.includes('/capabilities')) return 'capabilities';
@@ -170,14 +217,28 @@ function LearningHubMain() {
     setExpandedModules((prev) => ({ ...prev, [modId]: !prev[modId] }));
   };
 
-  const toggleBookmark = (session: SessionCurriculum, e?: React.MouseEvent) => {
+  const toggleBookmark = async (session: SessionCurriculum, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     const exists = bookmarks.includes(session.id);
     const updated = exists
       ? bookmarks.filter((id) => id !== session.id)
       : [...bookmarks, session.id];
     setBookmarks(updated);
-    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(updated));
+
+    if (user?.id && isSupabaseConfigured) {
+      try {
+        const res = exists
+          ? await supabase.from('user_bookmarks').delete().eq('user_id', user.id).eq('session_id', session.id)
+          : await supabase.from('user_bookmarks').upsert({ user_id: user.id, session_id: session.id }, { onConflict: 'user_id,session_id' });
+        if (res.error) throw res.error;
+      } catch (err) {
+        console.warn('Bookmark sync notice:', err);
+        setBookmarks(bookmarks);
+        toast.error('Could not sync bookmark to your account.');
+        return;
+      }
+    }
+
     toast.success(
       exists
         ? `Removed Session ${session.sessionNumber} from Knowledge Vault.`
@@ -185,10 +246,24 @@ function LearningHubMain() {
     );
   };
 
-  const toggleChecklistItem = (key: string) => {
-    const updated = { ...checklist, [key]: !checklist[key] };
-    setChecklist(updated);
-    localStorage.setItem(BRIEF_CHECKLIST_KEY, JSON.stringify(updated));
+  const toggleChecklistItem = async (key: string) => {
+    const nextValue = !checklist[key];
+    setChecklist((prev) => ({ ...prev, [key]: nextValue }));
+    if (user?.id && isSupabaseConfigured) {
+      try {
+        const { error } = await supabase
+          .from('brief_checklists')
+          .upsert(
+            { user_id: user.id, item_key: key, checked: nextValue, updated_at: new Date().toISOString() },
+            { onConflict: 'user_id,item_key' }
+          );
+        if (error) throw error;
+      } catch (err) {
+        console.warn('Checklist sync notice:', err);
+        setChecklist((prev) => ({ ...prev, [key]: !nextValue }));
+        toast.error('Could not save checklist item.');
+      }
+    }
   };
 
   const completedSessions = useMemo(
@@ -461,6 +536,75 @@ function LearningHubMain() {
                           </div>
                         );
                       })}
+                    </div>
+
+                    {/* Curated Video Lectures (3 per module / week) */}
+                    <div className="space-y-2.5 pt-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                          <Video className="w-3.5 h-3.5" />
+                          Module Video Lectures ({mod.sessions.length})
+                        </p>
+                        <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                          3 curated YouTube lectures for Module {mod.id}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {mod.sessions.map((session) => (
+                          <div
+                            key={`vid-${session.id}`}
+                            className="bg-white dark:bg-[#141414] rounded-xl border border-gray-200 dark:border-gray-800 hover:border-amber-500/70 overflow-hidden flex flex-col transition-colors"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/learning-hub/read/${session.id}#video-lecture`)}
+                              className="relative aspect-video bg-[#0d1c33] overflow-hidden group cursor-pointer w-full text-left"
+                            >
+                              <img
+                                src={`https://i.ytimg.com/vi/${session.video.youtubeId}/hqdefault.jpg`}
+                                alt={session.video.title}
+                                loading="lazy"
+                                className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"
+                              />
+                              <div className="absolute inset-0 bg-black/35 flex items-center justify-center group-hover:bg-black/25 transition-colors">
+                                <span className="w-11 h-11 rounded-full bg-amber-500 text-[#0d1c33] flex items-center justify-center shadow-lg">
+                                  <Play className="w-5 h-5 ml-0.5" fill="currentColor" />
+                                </span>
+                              </div>
+                              <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono font-semibold">
+                                Session {session.sessionNumber}
+                              </span>
+                            </button>
+                            <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-semibold text-gray-900 dark:text-white line-clamp-2 leading-snug">
+                                  {session.video.title}
+                                </p>
+                                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                                  {session.video.channel}
+                                </p>
+                              </div>
+                              <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-gray-800 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/learning-hub/read/${session.id}#video-lecture`)}
+                                  className="font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+                                >
+                                  Watch in Hub
+                                </button>
+                                <a
+                                  href={session.video.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white inline-flex items-center gap-1"
+                                >
+                                  YouTube <ExternalLink className="w-3 h-3" />
+                                </a>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
                     {/* Phase Exercise / Outcome Callout */}
@@ -736,24 +880,98 @@ function LearningHubMain() {
 }
 
 function SessionBriefReader() {
+  const { user } = useAuth();
   const { materialId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const session = getSessionById(materialId);
-  const [progress, setProgress] = useState<ProgressMap>(() => readJson(PROGRESS_KEY, {}));
-  const [bookmarks, setBookmarks] = useState<string[]>(() => readJson(BOOKMARKS_KEY, []));
+  const [progress, setProgress] = useState<ProgressMap>({});
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [noteText, setNoteText] = useState<string>('');
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
 
+  const noteSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     setAnswers({});
     setQuizSubmitted(false);
-    if (materialId) {
-      const notesMap = readJson<NotesMap>(NOTES_KEY, {});
-      setNoteText(notesMap[materialId] || '');
+    let active = true;
+
+    if (!user?.id || !isSupabaseConfigured || !materialId) {
+      setNoteText('');
+      return;
     }
-  }, [materialId]);
+
+    const loadSessionData = async () => {
+      try {
+        const [progRes, bmRes, noteRes] = await Promise.all([
+          supabase
+            .from('learning_progress')
+            .select('session_id, is_read, quiz_score, quiz_attempted')
+            .eq('user_id', user.id)
+            .eq('session_id', materialId)
+            .maybeSingle(),
+          supabase
+            .from('user_bookmarks')
+            .select('session_id')
+            .eq('user_id', user.id)
+            .eq('session_id', materialId)
+            .maybeSingle(),
+          supabase
+            .from('user_notes')
+            .select('content')
+            .eq('user_id', user.id)
+            .eq('session_id', materialId)
+            .maybeSingle(),
+        ]);
+
+        if (!active) return;
+
+        if (!progRes.error && progRes.data) {
+          setProgress({
+            [materialId]: {
+              read: Boolean(progRes.data.is_read),
+              quizScore: Number(progRes.data.quiz_score || 0),
+              quizAttempted: Boolean(progRes.data.quiz_attempted),
+            },
+          });
+        } else {
+          setProgress({});
+        }
+
+        if (!bmRes.error && bmRes.data) {
+          setBookmarks([bmRes.data.session_id]);
+        } else {
+          setBookmarks([]);
+        }
+
+        if (!noteRes.error && noteRes.data) {
+          setNoteText(noteRes.data.content || '');
+        } else {
+          setNoteText('');
+        }
+      } catch (err) {
+        console.warn('Session sync notice:', err);
+      }
+    };
+
+    loadSessionData();
+    return () => {
+      active = false;
+      if (noteSaveTimerRef.current) clearTimeout(noteSaveTimerRef.current);
+    };
+  }, [materialId, user?.id]);
+
+  useEffect(() => {
+    if (location.hash === '#video-lecture') {
+      const el = document.getElementById('video-lecture');
+      if (el) {
+        setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+      }
+    }
+  }, [location.hash, materialId]);
 
   if (!session) {
     return (
@@ -785,10 +1003,29 @@ function SessionBriefReader() {
     (s) => s.sessionNumber === session.sessionNumber + 1
   );
 
-  const persistProgress = (updated: SessionProgress) => {
+  const persistProgress = async (updated: SessionProgress) => {
     const next = { ...progress, [session.id]: updated };
     setProgress(next);
-    localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+
+    if (user?.id && isSupabaseConfigured) {
+      try {
+        const { error } = await supabase.from('learning_progress').upsert(
+          {
+            user_id: user.id,
+            session_id: session.id,
+            is_read: updated.read,
+            quiz_score: updated.quizScore,
+            quiz_attempted: updated.quizAttempted,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id,session_id' }
+        );
+        if (error) throw error;
+      } catch (err) {
+        console.warn('Progress sync notice:', err);
+        toast.error('Could not save learning progress to your account.');
+      }
+    }
   };
 
   const handleToggleRead = () => {
@@ -801,12 +1038,26 @@ function SessionBriefReader() {
     );
   };
 
-  const handleToggleBookmark = () => {
+  const handleToggleBookmark = async () => {
     const updated = isBookmarked
       ? bookmarks.filter((id) => id !== session.id)
       : [...bookmarks, session.id];
     setBookmarks(updated);
-    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(updated));
+
+    if (user?.id && isSupabaseConfigured) {
+      try {
+        const res = isBookmarked
+          ? await supabase.from('user_bookmarks').delete().eq('user_id', user.id).eq('session_id', session.id)
+          : await supabase.from('user_bookmarks').upsert({ user_id: user.id, session_id: session.id }, { onConflict: 'user_id,session_id' });
+        if (res.error) throw res.error;
+      } catch (err) {
+        console.warn('Bookmark sync notice:', err);
+        setBookmarks(bookmarks);
+        toast.error('Could not update bookmark.');
+        return;
+      }
+    }
+
     toast.success(
       isBookmarked ? 'Removed from Knowledge Vault.' : 'Saved to Knowledge Vault.'
     );
@@ -814,9 +1065,24 @@ function SessionBriefReader() {
 
   const handleSaveNote = (value: string) => {
     setNoteText(value);
-    const notesMap = readJson<NotesMap>(NOTES_KEY, {});
-    notesMap[session.id] = value;
-    localStorage.setItem(NOTES_KEY, JSON.stringify(notesMap));
+    if (!user?.id || !isSupabaseConfigured) return;
+    if (noteSaveTimerRef.current) clearTimeout(noteSaveTimerRef.current);
+    noteSaveTimerRef.current = setTimeout(async () => {
+      try {
+        const { error } = await supabase.from('user_notes').upsert(
+          {
+            user_id: user.id,
+            session_id: session.id,
+            content: value,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id,session_id' }
+        );
+        if (error) console.warn('Note sync notice:', error.message);
+      } catch (err) {
+        console.warn('Note sync exception:', err);
+      }
+    }, 500);
   };
 
   const handleSubmitQuiz = () => {
@@ -959,6 +1225,45 @@ function SessionBriefReader() {
             </li>
           ))}
         </ol>
+      </div>
+
+      {/* Curated Video Lecture Player */}
+      <div
+        id="video-lecture"
+        className="bg-white dark:bg-[#141414] rounded-2xl border border-gray-200 dark:border-gray-800 p-5 sm:p-6 space-y-4 print:hidden"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+              <Video className="w-3.5 h-3.5" />
+              Featured Video Lecture · Module {session.moduleId}
+            </p>
+            <h2 className="text-lg sm:text-xl font-serif font-bold text-gray-900 dark:text-white">
+              {session.video.title}
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Source: {session.video.channel}
+            </p>
+          </div>
+          <a
+            href={session.video.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3.5 py-2 rounded-xl border border-gray-200 dark:border-gray-700 hover:border-amber-500 text-xs font-semibold text-gray-700 dark:text-gray-200 inline-flex items-center gap-1.5 shrink-0 transition-colors"
+          >
+            Watch on YouTube <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black border border-gray-200 dark:border-gray-800">
+          <iframe
+            src={`https://www.youtube-nocookie.com/embed/${session.video.youtubeId}`}
+            title={session.video.title}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowFullScreen
+            className="absolute inset-0 w-full h-full"
+          />
+        </div>
       </div>
 
       {/* Executive Briefing Essay */}
@@ -1182,7 +1487,7 @@ function SessionBriefReader() {
           Personal Seminar Notes
         </h3>
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Capture takeaways, citations, or drafts for your Leadership Brief. Saved locally on this device.
+          Capture takeaways, citations, or drafts for your Leadership Brief. Automatically synced to your account.
         </p>
         <textarea
           rows={4}
@@ -1243,7 +1548,7 @@ export default function LearningHub() {
       <Route path="weeks/:weekId" element={<LearningHubMain />} />
       <Route path="weeks/:weekId/:moduleId" element={<LearningHubMain />} />
       <Route path="read/:materialId" element={<SessionBriefReader />} />
-      <Route path="watch/:materialId" element={<Navigate to="/learning-hub/modules" replace />} />
+      <Route path="watch/:materialId" element={<SessionBriefReader />} />
       <Route path="*" element={<Navigate to="modules" replace />} />
     </Routes>
   );

@@ -15,6 +15,16 @@ import { supabase } from '../lib/supabase';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
 import { useAdminState, Mentor, Publication, FellowContent, AuditLogItem } from '../contexts/AdminStateContext';
+import {
+  ALL_ROLE_OPTIONS,
+  EXECUTIVE_STAFF_ROLES,
+  AdminTabId,
+  getAllowedAdminTabs,
+  getRoleLabel,
+  getRoleMeta,
+  hasAdminConsoleAccess,
+  hasFullAdminAccess,
+} from '../lib/adminRoles';
 
 import {
   AreaChart, Area, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
@@ -24,8 +34,13 @@ import {
 export default function Admin() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const activeTab = searchParams.get('tab') || 'analytics';
-  const { user, profile, loading, isSuperAdmin, logout, refreshProfile } = useAuth();
+  const requestedTab = searchParams.get('tab') as AdminTabId | null;
+  const { user, profile, loading, isSuperAdmin, isAdminStaff, userRole, logout, refreshProfile } = useAuth();
+  const allowedTabs = getAllowedAdminTabs(userRole);
+  const currentRoleMeta = getRoleMeta(userRole);
+  const activeTab: AdminTabId = requestedTab && allowedTabs.includes(requestedTab)
+    ? requestedTab
+    : (allowedTabs[0] || 'analytics');
   
   // Connect to the Admin global state manager context
   const {
@@ -96,10 +111,10 @@ export default function Admin() {
         .eq('id', data.user.id)
         .maybeSingle();
 
-      if (roleError || roleRow?.role !== 'admin') {
+      if (roleError || !hasAdminConsoleAccess(roleRow?.role)) {
         await supabase.auth.signOut();
-        setAuthErrorAlert('This account does not have administrator permissions.');
-        toast.error('Administrator role required.');
+        setAuthErrorAlert('This account does not have administrative staff permissions.');
+        toast.error('Administrative staff role required.');
         return;
       }
 
@@ -519,7 +534,7 @@ DIAGNOSIS RESULT: ${
     );
   }
 
-  if (!isSuperAdmin) {
+  if (!isAdminStaff) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-[#0a0a0c] flex items-center justify-center p-4">
         <div className="max-w-md w-full p-8 bg-white dark:bg-[#121212] border border-gray-100 dark:border-gray-800 rounded-3xl shadow-xl relative overflow-hidden">
@@ -694,19 +709,33 @@ DIAGNOSIS RESULT: ${
 
           {/* Navigation Buttons Sidebar */}
           <div className="bg-white dark:bg-[#121212] p-4 rounded-3xl border border-gray-100 dark:border-gray-800 shadow-sm flex flex-col gap-1">
-            {[
+            <div className="px-3 pb-3 mb-1 rounded-2xl bg-gray-100/80 dark:bg-zinc-900/70 pt-3">
+              <span className="block text-[9px] font-mono uppercase tracking-widest text-gray-500 dark:text-zinc-400">
+                Active Clearance
+              </span>
+              <span className={`inline-block mt-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${currentRoleMeta.badgeClass}`}>
+                {currentRoleMeta.label}
+              </span>
+              <p className="text-[10px] text-gray-500 dark:text-zinc-400 mt-1.5 leading-snug">
+                {currentRoleMeta.scope}
+              </p>
+            </div>
+            {([
               { id: 'analytics', label: 'Ecosystem Telemetry', icon: BarChart3 },
               { id: 'realtime_monitoring', label: 'Real-Time monitoring', icon: Activity },
+              { id: 'program_management', label: 'Learning, Calendar & Awards', icon: GraduationCap },
               { id: 'mentors', label: 'Faculty Mentors', icon: Users },
               { id: 'publications', label: 'Core Publications', icon: BookOpen },
-              { id: 'users', label: 'Resident Councils', icon: Crown },
+              { id: 'users', label: 'Staff & Access Roles', icon: Crown },
               { id: 'virtual_rooms', label: 'Virtual Supervisor', icon: Video },
               { id: 'incident_reports', label: 'Conduct Reports', icon: AlertTriangle },
-              { id: 'verification', label: 'Credential Audits', icon: ShieldCheck },
-              { id: 'pages', label: 'Site Pages & Sections', icon: Layers },
+              { id: 'verification', label: 'Awards & Credentials', icon: ShieldCheck },
+              { id: 'pages', label: 'Media & Site Pages', icon: Layers },
               { id: 'terminal', label: 'System Diagnostics', icon: Terminal },
               { id: 'audit_logs', label: 'Administrative Logs', icon: FileText },
-            ].map(tab => {
+            ] as { id: AdminTabId; label: string; icon: any }[])
+              .filter(tab => allowedTabs.includes(tab.id))
+              .map(tab => {
               const IconComp = tab.icon;
               const isSelected = activeTab === tab.id;
               return (
@@ -760,7 +789,7 @@ DIAGNOSIS RESULT: ${
             onClick={reseedMockContent}
             className="text-[10px] text-gray-400 dark:text-gray-500 text-center hover:underline mt-2 font-mono py-1"
           >
-            Reseed blueprint standard mock context-wide datasets
+            Reset admin view to clean Supabase state
           </button>
         </div>
 
@@ -1644,12 +1673,37 @@ DIAGNOSIS RESULT: ${
                     <div>
                       <h2 className="text-2xl font-serif font-black text-gray-900 dark:text-white flex items-center gap-2">
                         <Users className="w-6 h-6 text-[#cca568]" /> 
-                        Access Roles Management
+                        Admin Staff & Access Roles
                       </h2>
                       <p className="text-gray-500 text-xs mt-1">
-                        Control credential permissions, elevate fellows to mentors or admin statuses, or freeze high-risk profiles.
+                        Assign executive staff roles, manage community clearances, and persist role changes directly to Supabase profiles.
                       </p>
                     </div>
+                  </div>
+
+                  {/* Executive Staff Roles Directory */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {EXECUTIVE_STAFF_ROLES.map((roleItem) => {
+                      const assignedCount = users.filter(u => u.role === roleItem.id).length;
+                      return (
+                        <div
+                          key={roleItem.id}
+                          className="rounded-2xl bg-gray-100/80 dark:bg-zinc-900/70 p-4 flex flex-col gap-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${roleItem.badgeClass}`}>
+                              {roleItem.label}
+                            </span>
+                            <span className="text-[11px] font-mono text-gray-500 dark:text-zinc-400">
+                              {assignedCount} assigned
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-600 dark:text-zinc-300 leading-relaxed">
+                            {roleItem.scope}
+                          </p>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   {/* Search query fields */}
@@ -1692,9 +1746,11 @@ DIAGNOSIS RESULT: ${
                           className="bg-[#0e3f34] text-white border border-[#cca568]/40 rounded-xl px-3 py-2 text-xs focus:outline-none"
                         >
                           <option value="">-- Bulk Assign Role --</option>
-                          <option value="fellow">Fellow student</option>
-                          <option value="mentor">GMA mentor</option>
-                          <option value="admin">Administrator</option>
+                          {ALL_ROLE_OPTIONS.map((roleOpt) => (
+                            <option key={roleOpt.id} value={roleOpt.id}>
+                              {roleOpt.label}
+                            </option>
+                          ))}
                         </select>
                         <button
                           onClick={() => setSelectedUserIds([])}
@@ -1762,15 +1818,17 @@ DIAGNOSIS RESULT: ${
                               <td className="p-4">
                                 <select 
                                   value={guy.role}
+                                  disabled={!hasFullAdminAccess(userRole)}
                                   onChange={(e) => handleUpdateUser(guy.id, { role: e.target.value })}
-                                  className="text-xs bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-gray-800 p-1.5 rounded-lg text-white"
+                                  className="text-xs bg-gray-100 dark:bg-zinc-900 text-gray-900 dark:text-white p-2 rounded-lg font-medium focus:outline-none disabled:opacity-60"
                                 >
-                                  <option value="super-admin">super-admin</option>
-                                  <option value="admin">admin</option>
-                                  <option value="mentor">mentor</option>
-                                  <option value="fellow">fellow</option>
-                                  <option value="student">student</option>
+                                  {ALL_ROLE_OPTIONS.map((roleOpt) => (
+                                    <option key={roleOpt.id} value={roleOpt.id}>
+                                      {roleOpt.label}
+                                    </option>
+                                  ))}
                                 </select>
+                                <span className="block text-[10px] text-gray-400 mt-1">{getRoleLabel(guy.role)}</span>
                               </td>
                               <td className="p-4">
                                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -2406,6 +2464,86 @@ DIAGNOSIS RESULT: ${
                         </div>
                       ))}
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* === TAB 12: PROGRAM, CALENDAR, TRAINING MATERIALS & AWARDS === */}
+              {activeTab === 'program_management' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4">
+                    <div>
+                      <h2 className="text-2xl font-serif font-black text-gray-900 dark:text-white flex items-center gap-2">
+                        <GraduationCap className="w-6 h-6 text-[#cca568]" />
+                        Learning Hub, Calendar & Awards Management
+                      </h2>
+                      <p className="text-gray-500 dark:text-zinc-400 text-xs mt-1">
+                        Dedicated management workspace for the Program Director, Secretary General, and Administrators covering curriculum modules, fellowship schedule, training materials, and awards emission.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {[
+                      {
+                        title: 'Learning Hub & Curriculum',
+                        desc: 'Review weekly modules, recorded sessions, quizzes, and fellow mastery progress across all 18 fellowship sessions.',
+                        cta: 'Open Learning Hub',
+                        path: '/learning-hub',
+                        icon: BookOpen,
+                        accent: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+                      },
+                      {
+                        title: 'Fellowship Smart Calendar',
+                        desc: 'Inspect upcoming training sessions, cohort milestones, and download the complete fellowship schedule PDF.',
+                        cta: 'Open Smart Calendar',
+                        path: '/calendar',
+                        icon: Calendar,
+                        accent: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+                      },
+                      {
+                        title: 'Training Materials & Knowledge Vault',
+                        desc: 'Manage reference readings, policy briefs, session resources, and fellowship study handbooks.',
+                        cta: 'Open Knowledge Vault',
+                        path: '/knowledge',
+                        icon: Layers,
+                        accent: 'bg-amber-500/15 text-amber-700 dark:text-[#e2c288]',
+                      },
+                      {
+                        title: 'Awards & Certifications Emission',
+                        desc: 'Issue, verify, and audit fellowship certificates, distinction badges, and graduation credentials.',
+                        cta: 'Manage Awards & Audits',
+                        action: () => setActiveTab('verification'),
+                        icon: Award,
+                        accent: 'bg-orange-500/15 text-orange-700 dark:text-orange-300',
+                      },
+                    ].map((card) => {
+                      const CardIcon = card.icon;
+                      return (
+                        <div
+                          key={card.title}
+                          className="rounded-3xl bg-gray-100/80 dark:bg-zinc-900/70 p-6 flex flex-col justify-between gap-5"
+                        >
+                          <div className="space-y-3">
+                            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${card.accent}`}>
+                              <CardIcon className="w-6 h-6" />
+                            </div>
+                            <h3 className="text-lg font-bold text-gray-900 dark:text-white">{card.title}</h3>
+                            <p className="text-sm text-gray-600 dark:text-zinc-400 leading-relaxed">{card.desc}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (card.action) card.action();
+                              else if (card.path) navigate(card.path);
+                            }}
+                            className="w-full py-3 rounded-xl bg-[#0A1F44] dark:bg-[#cca568] text-white dark:text-[#0a0a0c] text-sm font-bold hover:opacity-90 transition-opacity cursor-pointer"
+                          >
+                            {card.cta}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

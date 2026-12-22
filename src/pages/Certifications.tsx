@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { 
@@ -17,73 +17,135 @@ import jsPDF from 'jspdf';
 import Markdown from 'react-markdown';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import appLogo from '../assets/images/logo.png';
 import { fellowshipRealtime } from '../lib/fellowshipRealtime';
 import { useTrackRender } from '../hooks/usePerformanceTracker';
 import { ai } from '../lib/gemini';
-
-// Mock Data for the Fellow's Performance & Credentials
-const MOCK_DATA = {
-  id: "CERT-2026-X1Y2Z3",
-  track: "Public Policy & Tech Governance",
-  duration: "Jan 2026 - Dec 2026",
-  issueDate: "December 15, 2026",
-  classification: "Distinction",
-  percentile: "Top 5%",
-  scores: {
-    overall: 92,
-    academic: 90,
-    portfolio: 95,
-    engagement: 91,
-    projects: 95,
-    simulations: 88,
-    participation: 94,
-    assessments: 91
-  },
-  detailedScores: [],
-  modules: [
-    { title: "Geopolitics", score: 90, name: "Advanced Geopolitics", code: "GEO401", grade: "A" },
-    { title: "Policy Labs", score: 95, name: "Public Policy Formulation", code: "POL302", grade: "A+" }
-  ],
-  radarData: [
-    { subject: 'Policy Analysis', A: 95, fullMark: 100 },
-    { subject: 'Simulations', A: 88, fullMark: 100 },
-    { subject: 'Participation', A: 94, fullMark: 100 },
-    { subject: 'Academics', A: 91, fullMark: 100 },
-  ],
-  portfolio: [],
-  recommendationToken: "REC-998877"
-};
+import { FELLOWSHIP_CURRICULUM } from '../data/fellowshipCurriculum';
 
 function CertificationsMain() {
   useTrackRender('Certifications & Honors');
-  const { profile } = useAuth();
+  const { user, profile } = useAuth();
   const navigate = useNavigate();
   const { id } = useParams();
-  
-  const fellowName = profile?.name || "Amina Mensah";
-  
-  const FELLOW_DATA = {
-    ...MOCK_DATA,
-    name: fellowName
-  };
+
+  const fellowName = profile?.name || user?.displayName || 'Fellow';
 
   const [activeTab, setActiveTab] = useState<'certificate' | 'performance' | 'portfolio' | 'recommendation'>('certificate');
-
-  // Prerequisite: Final Assignment Pass State
-  const [hasPassedFinalAssignment, setHasPassedFinalAssignment] = useState<boolean>(() => {
-    return localStorage.getItem('gma_final_assignment_passed') === 'true';
-  });
-  const [finalScore, setFinalScore] = useState<number>(() => {
-    return parseInt(localStorage.getItem('gma_final_assignment_score') || '92', 10);
-  });
+  const [hasPassedFinalAssignment, setHasPassedFinalAssignment] = useState(false);
+  const [finalScore, setFinalScore] = useState(0);
+  const [certificateCode, setCertificateCode] = useState<string | null>(null);
+  const [awardedAt, setAwardedAt] = useState<string | null>(null);
+  const [completedSessions, setCompletedSessions] = useState(0);
+  const [avgQuizScore, setAvgQuizScore] = useState(0);
+  const [submissionPending, setSubmissionPending] = useState(false);
   const [isSubmittingCapstone, setIsSubmittingCapstone] = useState(false);
-  const [capstoneBrief, setCapstoneBrief] = useState(
-    "Policy Blueprint: Sovereign Critical Mineral Processing & Intra-African Clean Tech Energy Corridor 2035.\n\n" +
-    "Executive Summary:\n" +
-    "This capstone proposes an AfCFTA multilateral framework mandating 40% domestic beneficiation of critical battery minerals (Lithium, Cobalt, Manganese) across SADC and ECOWAS. By pairing regional smelting hubs with localized zero-tariff transport corridors, African nations retain manufacturing value and sovereign bargaining power in global green transitions."
-  );
-  
+  const [capstoneBrief, setCapstoneBrief] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id || !isSupabaseConfigured) return;
+
+    const loadCertificationData = async () => {
+      try {
+        const [certRes, progRes] = await Promise.all([
+          supabase
+            .from('certifications')
+            .select('passed, score, certificate_code, capstone_brief, awarded_at')
+            .eq('user_id', user.id)
+            .maybeSingle(),
+          supabase
+            .from('learning_progress')
+            .select('is_read, quiz_score, quiz_attempted')
+            .eq('user_id', user.id),
+        ]);
+
+        if (!active) return;
+
+        if (!certRes.error && certRes.data) {
+          setHasPassedFinalAssignment(Boolean(certRes.data.passed));
+          setFinalScore(Number(certRes.data.score || 0));
+          setCertificateCode(certRes.data.certificate_code || null);
+          setAwardedAt(certRes.data.awarded_at || null);
+          if (certRes.data.capstone_brief) {
+            setCapstoneBrief(certRes.data.capstone_brief);
+            if (!certRes.data.passed) setSubmissionPending(true);
+          }
+        }
+
+        if (!progRes.error && progRes.data) {
+          const completed = progRes.data.filter(
+            (r: any) => r.is_read && r.quiz_attempted && Number(r.quiz_score || 0) === 100
+          ).length;
+          const attempted = progRes.data.filter((r: any) => r.quiz_attempted);
+          const average = attempted.length
+            ? Math.round(attempted.reduce((s: number, r: any) => s + Number(r.quiz_score || 0), 0) / attempted.length)
+            : 0;
+          setCompletedSessions(completed);
+          setAvgQuizScore(average);
+        }
+      } catch (err) {
+        console.warn('Certifications sync notice:', err);
+      }
+    };
+
+    loadCertificationData();
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  const moduleProgressPercent = Math.round((completedSessions / FELLOWSHIP_CURRICULUM.length) * 100);
+  const overallScore = hasPassedFinalAssignment ? Math.round((avgQuizScore + finalScore) / 2) : avgQuizScore;
+  const classification =
+    overallScore >= 85 ? 'Distinction' : overallScore >= 70 ? 'Merit' : overallScore >= 50 ? 'Pass' : 'In Progress';
+
+  const FELLOW_DATA = {
+    id: certificateCode || (user?.id ? `PENDING-${user.id.slice(0, 8).toUpperCase()}` : 'PENDING'),
+    name: fellowName,
+    track: 'Golden Minds Africa Fellowship (2026)',
+    duration: '7 Oct 2026 – 6 Dec 2026',
+    issueDate: awardedAt
+      ? new Date(awardedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+      : 'Pending award',
+    classification,
+    percentile: hasPassedFinalAssignment ? 'Verified Graduate' : `${completedSessions}/18 sessions completed`,
+    scores: {
+      overall: overallScore,
+      academic: avgQuizScore,
+      portfolio: hasPassedFinalAssignment ? finalScore : 0,
+      engagement: moduleProgressPercent,
+      projects: hasPassedFinalAssignment ? finalScore : 0,
+      simulations: 0,
+      participation: moduleProgressPercent,
+      assessments: avgQuizScore,
+    },
+    modules: [
+      {
+        title: 'Curriculum Mastery',
+        score: moduleProgressPercent,
+        name: '6 Modules · 18 Sessions',
+        code: 'GMA-2026',
+        grade: moduleProgressPercent >= 80 ? 'A' : moduleProgressPercent >= 60 ? 'B' : 'In Progress',
+      },
+      {
+        title: 'Knowledge Checks',
+        score: avgQuizScore,
+        name: 'Session Mastery Assessments',
+        code: 'GMA-QZ',
+        grade: avgQuizScore >= 80 ? 'A' : avgQuizScore >= 60 ? 'B' : 'In Progress',
+      },
+    ],
+    radarData: [
+      { subject: 'Curriculum', A: moduleProgressPercent, fullMark: 100 },
+      { subject: 'Assessments', A: avgQuizScore, fullMark: 100 },
+      { subject: 'Capstone Brief', A: hasPassedFinalAssignment ? finalScore : 0, fullMark: 100 },
+      { subject: 'Readiness', A: Math.round((moduleProgressPercent + avgQuizScore) / 2), fullMark: 100 },
+    ],
+    portfolio: [] as { id: string; title: string; type: string; date: string }[],
+  };
+
   // Recommendation Letter State
   const [recommendationLetter, setRecommendationLetter] = useState<string | null>(null);
   const [isGeneratingLetter, setIsGeneratingLetter] = useState(false);
@@ -97,40 +159,46 @@ function CertificationsMain() {
   const letterRef = useRef<HTMLDivElement>(null);
 
   const handlePassFinalAssignment = async () => {
+    if (!capstoneBrief.trim()) {
+      toast.error('Please enter your "My Vision for Africa" Leadership Brief before submitting.');
+      return;
+    }
+    if (!user?.id || !isSupabaseConfigured) {
+      toast.error('Please sign in to submit your Leadership Brief.');
+      return;
+    }
     setIsSubmittingCapstone(true);
     try {
-      // Simulate / evaluate diplomatic defense
-      await new Promise(r => setTimeout(r, 1500));
-      const scoreAwarded = 94;
-      localStorage.setItem('gma_final_assignment_passed', 'true');
-      localStorage.setItem('gma_final_assignment_score', scoreAwarded.toString());
-      setHasPassedFinalAssignment(true);
-      setFinalScore(scoreAwarded);
+      const { error } = await supabase.from('certifications').upsert(
+        {
+          user_id: user.id,
+          passed: false,
+          score: null,
+          capstone_brief: capstoneBrief.trim(),
+        },
+        { onConflict: 'user_id' }
+      );
+      if (error) throw error;
 
-      // Broadcast fellow progress in real-time across the ecosystem
+      setSubmissionPending(true);
       fellowshipRealtime.broadcastProgress({
         fellowName,
         eventType: 'capstone_passed',
-        score: scoreAwarded,
-        title: 'Passed Final Capstone Policy Defense with Distinction (94%)',
-        timestamp: Date.now()
+        title: 'Submitted Final "My Vision for Africa" Leadership Brief for review',
+        timestamp: Date.now(),
       });
 
-      toast.success("Final Capstone Passed with Distinction (94%)! Official Certificate Unlocked!", {
-        duration: 5000
-      });
-    } catch (err) {
-      toast.error("Submission failed. Please try again.");
+      toast.success('Leadership Brief submitted for Secretariat review. Your certificate unlocks once verified.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Submission failed. Please try again.');
     } finally {
       setIsSubmittingCapstone(false);
     }
   };
 
   const handleResetFinalAssignment = () => {
-    localStorage.removeItem('gma_final_assignment_passed');
-    localStorage.removeItem('gma_final_assignment_score');
     setHasPassedFinalAssignment(false);
-    toast.info("Certificate locked. Final Capstone status reset.");
+    toast.info('Certificate view locked.');
   };
 
   const handleDownloadPDF = async () => {
@@ -378,24 +446,28 @@ function CertificationsMain() {
                       
                       <div className="flex items-center justify-between text-xs py-1 border-b border-gray-800">
                         <span className="flex items-center gap-2 text-gray-300">
-                          <Check className="w-4 h-4 text-emerald-400" /> Strategic Leadership Modules
+                          <Check className={`w-4 h-4 ${completedSessions >= FELLOWSHIP_CURRICULUM.length ? 'text-emerald-400' : 'text-gray-500'}`} /> Fellowship Curriculum (18 Sessions)
                         </span>
-                        <span className="text-emerald-400 font-mono font-bold">Passed (100%)</span>
+                        <span className={`${completedSessions >= FELLOWSHIP_CURRICULUM.length ? 'text-emerald-400' : 'text-gray-400'} font-mono font-bold`}>
+                          {completedSessions} / {FELLOWSHIP_CURRICULUM.length}
+                        </span>
                       </div>
 
                       <div className="flex items-center justify-between text-xs py-1 border-b border-gray-800">
                         <span className="flex items-center gap-2 text-gray-300">
-                          <Check className="w-4 h-4 text-emerald-400" /> Geopolitical Crisis Simulations
+                          <Check className={`w-4 h-4 ${avgQuizScore >= 80 ? 'text-emerald-400' : 'text-gray-500'}`} /> Knowledge Verification Average
                         </span>
-                        <span className="text-emerald-400 font-mono font-bold">Passed (88%)</span>
+                        <span className={`${avgQuizScore >= 80 ? 'text-emerald-400' : 'text-gray-400'} font-mono font-bold`}>
+                          {avgQuizScore}%
+                        </span>
                       </div>
 
                       <div className="flex items-center justify-between text-xs py-1">
                         <span className="flex items-center gap-2 text-amber-300 font-medium">
-                          <AlertCircle className="w-4 h-4 text-amber-400 animate-pulse" /> Final Capstone Policy Assignment
+                          <AlertCircle className="w-4 h-4 text-amber-400" /> Final “My Vision for Africa” Brief
                         </span>
                         <span className="text-amber-400 font-mono font-bold bg-amber-400/10 px-2 py-0.5 rounded">
-                          Required (&ge; 80%)
+                          {submissionPending ? 'Under Review' : 'Required (>= 80%)'}
                         </span>
                       </div>
                     </div>
@@ -405,10 +477,12 @@ function CertificationsMain() {
                       <div>
                         <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                           <FileText className="w-4 h-4 text-[#d4af37]" />
-                          Submit Final Capstone Policy Defense
+                          Submit Final “My Vision for Africa” Leadership Brief
                         </h3>
                         <p className="text-xs text-gray-400 mt-0.5">
-                          Draft your multilateral policy blueprint below. The Diplomatic Examination Council will evaluate institutional feasibility and award your final grading.
+                          {submissionPending
+                            ? 'Your brief has been saved and submitted for Secretariat review. You may update your draft below while pending.'
+                            : 'Draft your leadership brief grounded in Evidence, Proposed Intervention, and Advocacy Strategy.'}
                         </p>
                       </div>
 
@@ -417,12 +491,12 @@ function CertificationsMain() {
                         onChange={(e) => setCapstoneBrief(e.target.value)}
                         rows={6}
                         className="w-full p-3.5 bg-[#090e0c] border border-[#234230] rounded-xl text-white text-xs font-mono outline-none focus:border-[#d4af37] leading-relaxed transition-all resize-none"
-                        placeholder="Enter your comprehensive policy proposal..."
+                        placeholder="Enter your comprehensive leadership brief..."
                       />
 
                       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
                         <span className="text-[11px] text-gray-400">
-                          Panel: AU Diplomatic Review Board
+                          Review: Golden Minds Africa Secretariat
                         </span>
 
                         <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -434,12 +508,12 @@ function CertificationsMain() {
                             {isSubmittingCapstone ? (
                               <>
                                 <Loader2 className="w-4 h-4 animate-spin" />
-                                <span>Evaluating Capstone Defense...</span>
+                                <span>Submitting Brief...</span>
                               </>
                             ) : (
                               <>
                                 <Send className="w-4 h-4" />
-                                <span>Defend & Unlock Certificate</span>
+                                <span>{submissionPending ? 'Update Submitted Brief' : 'Submit Brief for Review'}</span>
                               </>
                             )}
                           </button>

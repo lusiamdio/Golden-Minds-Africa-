@@ -3,7 +3,7 @@ import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
-import { LayoutDashboard, CalendarCheck, BookOpen, MessageSquare, Users, Mic, ShieldAlert, LogOut, X, Loader2, Image as ImageIcon, ArrowLeft, Calendar, FileText, Video, Globe, Briefcase, Cpu, Award, ShieldCheck, Database, Compass, FolderOpen, UserPlus, Mail, Lock, User, Menu, Eye, EyeOff, Diamond, Star, GraduationCap, Map, Crown, Sun, Moon, Search, PlayCircle, HeartHandshake } from 'lucide-react';
+import { LayoutDashboard, CalendarCheck, BookOpen, MessageSquare, Users, Mic, ShieldAlert, LogOut, X, Loader2, Image as ImageIcon, ArrowLeft, Calendar, FileText, Video, Globe, Briefcase, Cpu, Award, ShieldCheck, Database, Compass, FolderOpen, UserPlus, Mail, Lock, User, Menu, Eye, EyeOff, Diamond, Star, GraduationCap, Map, Crown, Sun, Moon, Search, PlayCircle, HeartHandshake, PanelLeftClose, PanelLeftOpen, Settings as SettingsIcon } from 'lucide-react';
 import QuickAIHelper from './QuickAIHelper';
 import googleBigBg from '../assets/images/african_governance_bg_1781130107908.png';
 import freedomFightersBg from '../assets/images/freedom_fighters_bg_1781179439940.png';
@@ -13,6 +13,8 @@ import FellowshipLanding from '../pages/FellowshipLanding';
 import { useAdminState } from '../contexts/AdminStateContext';
 import { useTheme } from '../contexts/ThemeContext';
 import OnboardingTour, { startTour } from './OnboardingTour';
+import SecretariatDesks from './SecretariatDesks';
+import { getRoleLabel } from '../lib/adminRoles';
 
 const AFRICAN_QUOTES = [
   { text: "It always seems impossible until it's done.", author: "Nelson Mandela" },
@@ -42,11 +44,27 @@ const MASTER_SEARCH_INDEX = [
 ];
 
 export default function Layout() {
-  const { user, profile, loading, logout, isSuperAdmin } = useAuth();
+  const { user, profile, loading, logout, isSuperAdmin, isAdminStaff } = useAuth();
   const { users } = useAdminState();
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gma_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('gma_sidebar_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  };
   const [showPassword, setShowPassword] = useState(false);
   const [quoteIndex, setQuoteIndex] = useState(0);
   const [quoteFade, setQuoteFade] = useState(true);
@@ -145,32 +163,6 @@ export default function Layout() {
     }
   };
 
-  const handleGoogleLogin = async () => {
-    if (isLoggingIn) return;
-    setIsLoggingIn(true);
-    setAuthError('');
-    
-    const googleSafetyTimer = setTimeout(() => {
-      setIsLoggingIn(false);
-    }, 7000);
-
-    try {
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: window.location.origin
-        }
-      });
-      if (error) throw error;
-    } catch (error: any) {
-      console.error("Google login failed", error);
-      setAuthError(error.message || 'Failed to sign in with Google');
-    } finally {
-      clearTimeout(googleSafetyTimer);
-      setIsLoggingIn(false);
-    }
-  };
-
   const handleLogout = async () => {
     try {
       sessionStorage.removeItem('gma_portal_active');
@@ -193,14 +185,14 @@ export default function Layout() {
       const intendedRole = sessionStorage.getItem('intended_role');
       if (intendedRole === 'admin') {
         sessionStorage.removeItem('intended_role');
-        if (isSuperAdmin && location.pathname !== '/admin') {
+        if (isAdminStaff && location.pathname !== '/admin') {
           navigate('/admin', { replace: true });
         }
-      } else if (!isSuperAdmin && !profile.onboardingCompleted && location.pathname !== '/onboarding') {
+      } else if (!isAdminStaff && !profile.onboardingCompleted && location.pathname !== '/onboarding') {
         navigate('/onboarding', { replace: true });
       }
     }
-  }, [user, profile, isSuperAdmin, navigate, location, landingView]);
+  }, [user, profile, isAdminStaff, navigate, location, landingView]);
 
   // Close mobile menu and scroll content pane to top when route changes
   useEffect(() => {
@@ -405,7 +397,7 @@ export default function Layout() {
             )}
 
             {/* Form */}
-            <form onSubmit={handleEmailAuth} className="w-full space-y-4 mb-8">
+            <form onSubmit={handleEmailAuth} className="w-full space-y-4 mb-2">
               {authMode === 'signup' && (
                 <div className="relative group">
                   <User className="w-[20px] h-[20px] absolute left-4 top-1/2 -translate-y-1/2 text-[#8e8e93] group-focus-within:text-[#ff7f24] transition-colors" strokeWidth={1.5} />
@@ -460,26 +452,6 @@ export default function Layout() {
                 {isLoggingIn ? <Loader2 className="w-5 h-5 animate-spin" /> : (authMode === 'login' ? 'Sign In' : 'Sign Up')}
               </button>
             </form>
-
-            <div className="relative flex items-center w-full mb-6">
-              <div className="flex-grow border-t border-[#2a2a2e]"></div>
-              <span className="flex-shrink-0 mx-4 text-[#8e8e93] text-[13px] font-medium tracking-wide">or continue with</span>
-              <div className="flex-grow border-t border-[#2a2a2e]"></div>
-            </div>
-
-            <button 
-              onClick={handleGoogleLogin}
-              disabled={isLoggingIn}
-              type="button"
-              className="w-full py-[16px] px-4 bg-white text-black text-[15px] font-bold rounded-[18px] hover:bg-gray-100 transition-all flex items-center justify-center gap-3 disabled:opacity-70 disabled:cursor-not-allowed mb-24"
-            >
-              {isLoggingIn ? (
-                <Loader2 className="w-5 h-5 animate-spin text-black" />
-              ) : (
-                <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" className="w-[20px] h-[20px]" />
-              )}
-              Continue with Google
-            </button>
           </div>
 
           {/* Authenticaton Loading Overlay */}
@@ -549,7 +521,7 @@ export default function Layout() {
     { to: '/showcase', icon: Globe, label: 'Global Showcase' },
   ];
 
-  const currentNavItems = isSuperAdmin 
+  const currentNavItems = isAdminStaff 
     ? [...fellowNavItems, { to: '/admin', icon: Cpu, label: 'Admin Command Center' }] 
     : fellowNavItems;
 
@@ -610,14 +582,36 @@ export default function Layout() {
       )}
 
       {/* Sidebar */}
-      <aside className={`fixed md:static inset-y-0 left-0 z-50 w-64 bg-white dark:bg-zinc-900 border-r border-gray-200 dark:border-zinc-800 flex flex-col transform transition-transform duration-300 ease-in-out ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
-        <div className="p-6 flex items-center justify-between md:justify-start gap-3 border-b border-gray-100 dark:border-zinc-800">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 flex items-center justify-center rounded-full overflow-hidden bg-white shadow-sm border border-gray-100 dark:border-zinc-800">
+      <aside
+        data-menu-bar="true"
+        className={`fixed md:static inset-y-0 left-0 z-50 w-64 ${
+          sidebarCollapsed ? 'md:w-20' : 'md:w-64'
+        } bg-white dark:bg-zinc-900 border-r border-gray-200 dark:border-zinc-800 flex flex-col shrink-0 transform transition-all duration-300 ease-in-out ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
+        <div
+          className={`flex items-center border-b border-gray-100 dark:border-zinc-800 ${
+            sidebarCollapsed ? 'p-6 md:px-3 md:py-4 md:flex-col md:justify-center gap-3' : 'p-6 justify-between gap-3'
+          }`}
+        >
+          <div className={`flex items-center gap-3 min-w-0 ${sidebarCollapsed ? 'md:justify-center' : ''}`}>
+            <div className="w-10 h-10 flex items-center justify-center rounded-full overflow-hidden bg-white shadow-sm border border-gray-100 dark:border-zinc-800 shrink-0">
               <img src={appLogo} alt="Golden Minds" className="w-full h-full object-contain" />
             </div>
-            <span className="font-bold text-lg tracking-tight text-gray-900 dark:text-white">Golden Minds</span>
+            <span className={`font-bold text-lg tracking-tight text-gray-900 dark:text-white truncate ${sidebarCollapsed ? 'md:hidden' : ''}`}>
+              Golden Minds
+            </span>
           </div>
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? 'Expand menu bar' : 'Minimize menu bar'}
+            aria-label={sidebarCollapsed ? 'Expand menu bar' : 'Minimize menu bar'}
+            className="hidden md:flex items-center justify-center p-1.5 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-lg border border-gray-200 dark:border-zinc-700 transition-colors cursor-pointer shrink-0"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
           <button 
             className="md:hidden p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-lg cursor-pointer"
             onClick={() => setMobileMenuOpen(false)}
@@ -626,7 +620,7 @@ export default function Layout() {
           </button>
         </div>
         
-        <nav className="flex-1 px-4 space-y-1 mt-4 overflow-y-auto hide-scrollbar pb-20 md:pb-0">
+        <nav className={`flex-1 space-y-1 mt-4 overflow-y-auto hide-scrollbar pb-20 md:pb-4 ${sidebarCollapsed ? 'px-4 md:px-2.5' : 'px-4'}`}>
           {currentNavItems.map((item) => {
             const isActive = location.pathname === item.to || (item.to === '/admin' && location.pathname.startsWith('/admin'));
             // Create specific tour tracking IDs for search, research studio, knowledge vault, and mentors
@@ -640,62 +634,43 @@ export default function Layout() {
                 key={item.to}
                 to={item.to}
                 id={tourId}
+                title={item.label}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all ${
+                className={`flex items-center gap-3 py-2.5 rounded-xl transition-all ${
+                  sidebarCollapsed ? 'px-4 md:px-0 md:justify-center' : 'px-4'
+                } ${
                   isActive 
                     ? 'bg-[#5A5A40] text-white shadow-md' 
                     : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-800/60'
                 }`}
               >
                 <item.icon className="w-5 h-5 flex-shrink-0" />
-                <span className="font-medium text-sm">{item.label}</span>
+                <span className={`font-medium text-sm truncate ${sidebarCollapsed ? 'md:hidden' : ''}`}>{item.label}</span>
               </NavLink>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
-          {isAdminRoute && (
+        {isAdminRoute && (
+          <div className={`border-t border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 ${sidebarCollapsed ? 'p-4 md:px-2.5 md:py-3' : 'p-4'}`}>
             <button 
               onClick={() => { navigate('/'); setMobileMenuOpen(false); }}
-              className="w-full flex items-center gap-2 px-4 py-2.5 mb-4 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-xl transition-colors border border-gray-200 dark:border-zinc-800"
+              title="Fellow Dashboard"
+              className={`w-full flex items-center gap-2 py-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-xl transition-colors border border-gray-200 dark:border-zinc-800 cursor-pointer ${
+                sidebarCollapsed ? 'px-4 md:px-0 md:justify-center' : 'px-4'
+              }`}
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span className="text-sm font-bold">Fellow Dashboard</span>
-            </button>
-          )}
-          <div 
-            onClick={() => { navigate('/profile'); setMobileMenuOpen(false); }}
-            className="flex items-center gap-3 mb-4 px-2 cursor-pointer hover:bg-gray-50 dark:hover:bg-zinc-800/40 p-2 rounded-xl transition-colors"
-          >
-            <img src={profile?.avatar || `https://ui-avatars.com/api/?name=${profile?.name}`} alt="Avatar" className="w-10 h-10 rounded-full object-cover border border-gray-100 dark:border-zinc-800" referrerPolicy="no-referrer" />
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold truncate text-gray-900 dark:text-white">{profile?.name}</p>
-              <p className="text-xs text-gray-500 capitalize">{profile?.role}</p>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <button 
-              onClick={() => { navigate('/settings'); setMobileMenuOpen(false); }}
-              className="flex-1 flex items-center justify-center gap-2 px-3 py-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-lg transition-colors text-xs font-semibold cursor-pointer border border-gray-100 dark:border-zinc-800"
-            >
-              <span>Settings</span>
-            </button>
-            <button 
-              onClick={handleLogout}
-              className="flex-1 flex items-center justify-center gap-2 px-3 py-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg transition-colors text-xs font-semibold cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span className={`text-sm font-bold truncate ${sidebarCollapsed ? 'md:hidden' : ''}`}>Fellow Dashboard</span>
             </button>
           </div>
-        </div>
+        )}
       </aside>
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col overflow-hidden w-full">
         {/* Unified Responsive Top Navigation Header Bar */}
-        <header className="bg-white dark:bg-zinc-900 border-b border-gray-200 dark:border-zinc-800 px-4 md:px-8 py-3.5 flex items-center justify-between sticky top-0 z-30 transition-colors">
+        <header data-menu-bar="true" className="bg-white dark:bg-zinc-900 border-b border-gray-200 dark:border-zinc-800 px-4 md:px-8 py-3.5 flex items-center justify-between sticky top-0 z-30 transition-colors">
           {/* Mobile menu toggle button */}
           <div className="flex items-center gap-3">
             <button 
@@ -793,7 +768,7 @@ export default function Layout() {
           </div>
 
           {/* Action Tools & Presets */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             {/* Public Institutional Website Link */}
             <button 
               onClick={() => {
@@ -817,16 +792,44 @@ export default function Layout() {
             >
               {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-[#5A5A40]" />}
             </button>
+
+            {/* Settings Button in Header */}
+            <button
+              type="button"
+              onClick={() => { navigate('/settings'); setMobileMenuOpen(false); }}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                location.pathname === '/settings'
+                  ? 'bg-[#5A5A40] text-white border-[#5A5A40]'
+                  : 'bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-zinc-700/60 hover:bg-gray-100 dark:hover:bg-zinc-700/80'
+              }`}
+              title="Settings"
+              aria-label="Settings"
+            >
+              <SettingsIcon className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Settings</span>
+            </button>
+
+            {/* Sign Out Button in Header */}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 bg-red-50/70 dark:bg-red-950/20 hover:bg-red-100 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 rounded-xl text-xs font-semibold border border-red-200/70 dark:border-red-900/40 transition-all cursor-pointer"
+              title="Sign Out"
+              aria-label="Sign Out"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Sign Out</span>
+            </button>
             
             <div 
               onClick={() => navigate('/profile')}
               className="hidden md:flex items-center gap-2.5 pl-2 border-l border-gray-200 dark:border-zinc-800 cursor-pointer hover:opacity-85 transition-opacity"
-              title="View LinkedIn-Style Fellow Profile"
+              title="View Fellow Profile"
             >
               <img src={profile?.avatar || `https://ui-avatars.com/api/?name=${profile?.name}`} alt="Avatar" className="w-8 h-8 rounded-full border border-gray-100 dark:border-zinc-800 object-cover" referrerPolicy="no-referrer" />
               <div className="text-left leading-none">
                 <p className="text-xs font-semibold text-gray-700 dark:text-zinc-200 truncate max-w-[100px]">{profile?.name || 'Fellow'}</p>
-                <span className="text-[9px] font-mono text-gray-400 capitalize">{profile?.role || 'fellow'}</span>
+                <span className="text-[9px] font-mono text-gray-400">{getRoleLabel(profile?.role)}</span>
               </div>
             </div>
           </div>
@@ -838,30 +841,8 @@ export default function Layout() {
           </div>
 
           {/* Fellowship Platform Official Contact Directory Footer */}
-          <footer className="mt-10 pt-6 border-t border-gray-200 dark:border-zinc-800 text-xs text-gray-500 dark:text-gray-400">
-            <div className="max-w-6xl mx-auto flex flex-col gap-3">
-              <div className="flex items-center gap-2 font-semibold text-gray-700 dark:text-zinc-200 uppercase tracking-wider text-[11px]">
-                <Mail className="w-3.5 h-3.5 text-[#cca568]" />
-                <span>Golden Minds Africa — Official Fellowship Contact Desks</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {[
-                  { label: 'Protocol', email: 'protocol@goldenmindsafrica.co.za' },
-                  { label: 'Enquiries', email: 'enquire@goldenmindsafrica.co.za' },
-                  { label: 'Chapters', email: 'chapters@goldenmindsafrica.co.za' },
-                  { label: 'Partnerships', email: 'partnership@goldenmindsafrica.co.za' },
-                ].map((c) => (
-                  <a
-                    key={c.email}
-                    href={`mailto:${c.email}`}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 hover:border-[#cca568] transition-colors"
-                  >
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A5A40] dark:text-[#cca568] shrink-0">{c.label}</span>
-                    <span className="truncate text-[11px] font-medium text-gray-700 dark:text-zinc-300">{c.email}</span>
-                  </a>
-                ))}
-              </div>
-            </div>
+          <footer className="mt-10 pt-6 text-xs text-gray-500 dark:text-gray-400">
+            <SecretariatDesks variant="footer" />
           </footer>
         </div>
       </main>

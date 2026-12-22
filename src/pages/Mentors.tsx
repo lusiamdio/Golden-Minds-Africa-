@@ -6,7 +6,7 @@ import { ai } from '../lib/gemini';
 import { useAuth } from '../contexts/AuthContext';
 import { Routes, Route, useNavigate, Navigate } from 'react-router-dom';
 
-const MOCK_MENTORS = [];
+const MENTORS_LIST = [];
 
 
 function MentorsMain() {
@@ -14,10 +14,13 @@ function MentorsMain() {
   const navigate = useNavigate();
   const [isMatching, setIsMatching] = useState(false);
   const [matchResult, setMatchResult] = useState('');
+  const [matchError, setMatchError] = useState('');
 
   const handleAIMatch = async () => {
     navigate('/mentorship/match');
     setIsMatching(true);
+    setMatchError('');
+    setMatchResult('');
     try {
       const prompt = `Act as a mentor matching advisor for an African leadership fellowship. 
       The fellow's name is ${profile?.name || 'a fellow'} and they are interested in Policy and Tech.
@@ -28,10 +31,11 @@ function MentorsMain() {
         model: 'gemini-2.5-flash',
         contents: prompt
       });
-      setMatchResult(response.text || 'Match generation failed.');
-    } catch (error) {
-      console.error('Error generating match:', error);
-      setMatchResult('Unable to connect to Mentor Advisory Service.');
+      setMatchResult(response.text || 'No recommendation returned.');
+    } catch (error: any) {
+      const msg = error?.message || 'Unable to reach the Mentor Advisory Service right now.';
+      console.warn('Mentor match request notice:', msg);
+      setMatchError(msg);
     } finally {
       setIsMatching(false);
     }
@@ -54,6 +58,17 @@ function MentorsMain() {
         </button>
       </div>
 
+      {matchError && (
+        <motion.div
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 rounded-2xl p-5 sm:p-6 shadow-sm text-sm leading-relaxed"
+        >
+          <p className="font-bold mb-1">Mentor matching is currently unavailable</p>
+          <p className="opacity-90">{matchError}</p>
+        </motion.div>
+      )}
+
       {matchResult && (
         <motion.div 
           initial={{ opacity: 0, scale: 0.95 }}
@@ -73,7 +88,7 @@ function MentorsMain() {
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-        {MOCK_MENTORS.map((mentor, i) => (
+        {MENTORS_LIST.map((mentor, i) => (
           <motion.div
             key={mentor.id}
             initial={{ opacity: 0, y: 20 }}

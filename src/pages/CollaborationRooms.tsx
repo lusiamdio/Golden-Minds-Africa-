@@ -4,11 +4,11 @@ import { MessageSquare, FileText, PenTool, Users, Plus, Hash, Search, MoreVertic
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ai } from '../lib/gemini';
 
-const MOCK_ROOMS = [];
+const COLLABORATION_ROOMS = [];
 
 
 export default function CollaborationRooms() {
-  const [activeRoom, setActiveRoom] = useState(MOCK_ROOMS[0]);
+  const [activeRoom, setActiveRoom] = useState(COLLABORATION_ROOMS[0]);
   const [activeTab, setActiveTab] = useState('chat');
   const [message, setMessage] = useState('');
   const [messages, setMessages] = useState<any[]>([]);
@@ -63,7 +63,7 @@ export default function CollaborationRooms() {
             />
           </div>
           <div className="space-y-1">
-            {MOCK_ROOMS.map(room => (
+            {COLLABORATION_ROOMS.map(room => (
               <button
                 key={room.id}
                 onClick={() => setActiveRoom(room)}

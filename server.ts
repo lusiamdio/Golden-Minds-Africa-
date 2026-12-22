@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express, { Request, Response, NextFunction } from 'express';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
@@ -347,6 +348,7 @@ const streamLimiter = createUserRateLimiter(60_000, 10);
 const liveLimiter = createUserRateLimiter(60_000, 5);
 const attendanceLimiter = createUserRateLimiter(60_000, 10);
 const paymentLimiter = createUserRateLimiter(60_000, 10);
+const researchLimiter = createUserRateLimiter(60_000, 12);
 
 function isAllowedOrigin(originHeader: string | undefined, hostHeader: string | undefined, forwardedHost?: string | string[]): boolean {
   if (!originHeader) return false;
@@ -418,9 +420,282 @@ app.get('/api/health', (_req, res) => {
     status: 'ok',
     authConfigured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    deepseekConfigured: Boolean((process.env.DEEPSEEK_API_KEY || '').trim()),
     stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
   });
 });
+
+// 0. Authenticated Deep Research endpoint (Gemini + DeepSeek + Platform Published Resources)
+app.post(
+  '/api/research/deep',
+  requireAuth,
+  (req, res, next) => researchLimiter.middleware(req, res, next),
+  async (req: AuthedRequest, res: Response) => {
+    const rawTopic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
+    const requestedSources: string[] = Array.isArray(req.body?.sources)
+      ? req.body.sources.filter((s: unknown): s is string => typeof s === 'string')
+      : ['gemini', 'deepseek', 'platform'];
+
+    if (!rawTopic || rawTopic.length < 3) {
+      return res.status(400).json({ error: 'Please provide a research topic of at least 3 characters.' });
+    }
+    if (rawTopic.length > 400) {
+      return res.status(400).json({ error: 'Research topic must be 400 characters or fewer.' });
+    }
+
+    const useGemini = requestedSources.includes('gemini');
+    const useDeepseek = requestedSources.includes('deepseek');
+    const usePlatform = requestedSources.includes('platform');
+
+    const safeTopic = rawTopic.replace(/\s+/g, ' ');
+    const queryTokens = safeTopic
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3)
+      .slice(0, 8);
+
+    const matchScore = (text: string): number => {
+      if (queryTokens.length === 0) return 0;
+      const hay = text.toLowerCase();
+      return queryTokens.reduce((acc, tok) => (hay.includes(tok) ? acc + 1 : acc), 0);
+    };
+
+    const researchSystemPrompt =
+      'You are a senior Pan-African policy and leadership research analyst for the Golden Minds Africa Fellowship. ' +
+      'Provide rigorous, structured, evidence-grounded deep research formatted in clean Markdown with these exact sections: ' +
+      '1) Executive Summary, 2) Key Findings & Context, 3) Strategic & Policy Implications for Africa, 4) Actionable Recommendations, and 5) Further Questions for Inquiry. ' +
+      'Never fabricate statistics, treaties, or citations—explicitly flag where primary data should be verified.';
+
+    // 1. Gather platform published resources first so AI providers can ground against them when available
+    interface PlatformResourceItem {
+      id: string;
+      title: string;
+      source: 'Community Post' | 'Core Publication';
+      type: string;
+      author: string;
+      excerpt: string;
+      date: string;
+      route: string;
+      score: number;
+    }
+
+    const fetchPlatformResources = async (): Promise<{
+      status: 'ok' | 'empty' | 'error';
+      items: PlatformResourceItem[];
+      error?: string;
+    }> => {
+      if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+        return { status: 'error', items: [], error: 'Supabase is not configured on the server.' };
+      }
+
+      const items: PlatformResourceItem[] = [];
+      const userHeaders = {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${req.authUser?.token || SUPABASE_ANON_KEY}`,
+      };
+
+      const adminHeaders = SUPABASE_SERVICE_ROLE_KEY
+        ? {
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          }
+        : userHeaders;
+
+      try {
+        const [postsRes, pubsRes] = await Promise.all([
+          fetch(
+            `${SUPABASE_URL}/rest/v1/posts?select=id,title,content,author_name,category,created_at&order=created_at.desc&limit=50`,
+            { headers: userHeaders }
+          ).catch(() => null),
+          fetch(
+            `${SUPABASE_URL}/rest/v1/admin_state?select=value&key=eq.publications&limit=1`,
+            { headers: adminHeaders }
+          ).catch(() => null),
+        ]);
+
+        if (postsRes && postsRes.ok) {
+          const postsData: any = await postsRes.json();
+          if (Array.isArray(postsData)) {
+            for (const p of postsData) {
+              const title = String(p.title || 'Fellowship Post');
+              const content = String(p.content || '');
+              const category = String(p.category || 'Ecosystem');
+              const score = matchScore(`${title} ${content} ${category}`);
+              items.push({
+                id: `post-${p.id}`,
+                title,
+                source: 'Community Post',
+                type: category,
+                author: String(p.author_name || 'Fellow'),
+                excerpt: content.slice(0, 260),
+                date: String(p.created_at || '').slice(0, 10),
+                route: '/ecosystem',
+                score,
+              });
+            }
+          }
+        }
+
+        if (pubsRes && pubsRes.ok) {
+          const pubsData: any = await pubsRes.json();
+          const rawList = Array.isArray(pubsData) && pubsData[0]?.value ? pubsData[0].value : [];
+          if (Array.isArray(rawList)) {
+            for (const pub of rawList) {
+              if (pub?.status === 'Draft') continue;
+              const title = String(pub.title || 'Published Resource');
+              const content = String(pub.content || '');
+              const type = String(pub.type || 'Publication');
+              const track = String(pub.track || '');
+              const score = matchScore(`${title} ${content} ${type} ${track}`);
+              items.push({
+                id: `pub-${pub.id || title}`,
+                title,
+                source: 'Core Publication',
+                type,
+                author: String(pub.author || 'Golden Minds Africa'),
+                excerpt: content.slice(0, 260),
+                date: String(pub.date || ''),
+                route: '/knowledge',
+                score,
+              });
+            }
+          }
+        }
+
+        const matched = items
+          .filter((i) => i.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 12);
+
+        return {
+          status: matched.length > 0 ? 'ok' : 'empty',
+          items: matched,
+        };
+      } catch (err: any) {
+        return {
+          status: 'error',
+          items: [],
+          error: err?.message || 'Unable to query platform published resources.',
+        };
+      }
+    };
+
+    const platformResult = usePlatform
+      ? await fetchPlatformResources()
+      : { status: 'empty' as const, items: [] as PlatformResourceItem[] };
+
+    const groundedContext =
+      platformResult.items.length > 0
+        ? '\n\nRelevant Golden Minds Africa published platform resources (reference where applicable):\n' +
+          platformResult.items
+            .slice(0, 6)
+            .map((item, idx) => `${idx + 1}. [${item.source} - ${item.type}] "${item.title}" by ${item.author}: ${item.excerpt}`)
+            .join('\n')
+        : '';
+
+    const runGemini = async () => {
+      if (!useGemini) return { status: 'skipped' as const };
+      try {
+        const ai = getAIClient();
+        const prompt = `Conduct deep research on the following topic for Golden Minds Africa Fellows:\n\n"${safeTopic}"${groundedContext}`;
+        try {
+          const response = await ai.models.generateContent({
+            model: PRIMARY_MODEL,
+            contents: prompt,
+            config: { systemInstruction: researchSystemPrompt },
+          });
+          return {
+            status: 'ok' as const,
+            model: PRIMARY_MODEL,
+            content: response.text || '',
+          };
+        } catch (primaryErr: any) {
+          const parsed = parseGeminiError(primaryErr);
+          if (parsed.isAuthOrBilling) {
+            console.warn('Deep research Gemini auth/billing error:', parsed.message);
+            return { status: 'error' as const };
+          }
+          const fallbackResponse = await ai.models.generateContent({
+            model: FALLBACK_MODEL,
+            contents: prompt,
+            config: { systemInstruction: researchSystemPrompt },
+          });
+          return {
+            status: 'ok' as const,
+            model: FALLBACK_MODEL,
+            content: fallbackResponse.text || '',
+          };
+        }
+      } catch (err: any) {
+        const parsed = parseGeminiError(err);
+        console.warn('Deep research Gemini error:', parsed.message);
+        return { status: 'error' as const };
+      }
+    };
+
+    const runDeepseek = async () => {
+      if (!useDeepseek) return { status: 'skipped' as const };
+      const apiKey = (process.env.DEEPSEEK_API_KEY || '').trim();
+      if (!apiKey) {
+        console.warn('Deep research DeepSeek skipped: DEEPSEEK_API_KEY not configured.');
+        return { status: 'unconfigured' as const };
+      }
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 35_000);
+        const response = await fetch('https://api.deepseek.com/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: 'deepseek-chat',
+            messages: [
+              { role: 'system', content: researchSystemPrompt },
+              {
+                role: 'user',
+                content: `Conduct deep research on the following topic for Golden Minds Africa Fellows:\n\n"${safeTopic}"${groundedContext}`,
+              },
+            ],
+            temperature: 0.3,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+
+        if (!response.ok) {
+          const errText = await response.text().catch(() => '');
+          console.warn(`Deep research DeepSeek HTTP ${response.status}:`, errText.slice(0, 400));
+          return { status: 'error' as const };
+        }
+
+        const data: any = await response.json();
+        const content = data?.choices?.[0]?.message?.content || '';
+        return {
+          status: 'ok' as const,
+          model: data?.model || 'deepseek-chat',
+          content: String(content),
+        };
+      } catch (err: any) {
+        console.warn('Deep research DeepSeek error:', err?.message || err);
+        return { status: 'error' as const };
+      }
+    };
+
+    const [geminiRes, deepseekRes] = await Promise.all([runGemini(), runDeepseek()]);
+
+    return res.json({
+      topic: safeTopic,
+      generatedAt: new Date().toISOString(),
+      providers: {
+        gemini: geminiRes,
+        deepseek: deepseekRes,
+        platform: usePlatform ? platformResult : { status: 'skipped', items: [] },
+      },
+    });
+  }
+);
 
 // 1. Authenticated Unary Content Generation endpoint
 app.post(

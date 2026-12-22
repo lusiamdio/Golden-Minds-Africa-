@@ -10,9 +10,10 @@ import { ai, generateGeminiContent } from '../lib/gemini';
 import { toast } from 'sonner';
 import Markdown from 'react-markdown';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, Cell } from 'recharts';
+import SecretariatDesks from '../components/SecretariatDesks';
 
 export default function Dashboard() {
-  const { profile } = useAuth();
+  const { user, profile } = useAuth();
   const navigate = useNavigate();
   const [nextSession, setNextSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -20,61 +21,88 @@ export default function Dashboard() {
   const [findingHubs, setFindingHubs] = useState(false);
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
 
-  // Trailing 30 days engagement heatmap data
+  // Trailing 30 days engagement heatmap data (synced with public.study_sessions)
+  const [sessionsMap, setSessionsMap] = useState<Record<string, number>>({});
   const [engagementData, setEngagementData] = useState<any[]>([]);
   const [selectedHeatmapDay, setSelectedHeatmapDay] = useState<any>(null);
 
-  const generateTrailing30DaysData = () => {
+  const buildTrailing30DaysData = (map: Record<string, number>) => {
     const data = [];
-    const stored = localStorage.getItem('gma_study_sessions');
-    let sessionsMap: { [key: string]: number } = {};
-    if (stored) {
-      try {
-        sessionsMap = JSON.parse(stored);
-      } catch (e) {
-        console.error(e);
-      }
-    } else {
-      sessionsMap = {};
-    }
-
     const today = new Date();
     for (let i = 29; i >= 0; i--) {
       const d = new Date();
       d.setDate(today.getDate() - i);
       const dateString = d.toISOString().split('T')[0];
-      const minutes = sessionsMap[dateString] || 0;
       data.push({
         dateString,
         dayLabel: d.toLocaleDateString([], { day: 'numeric', month: 'short' }),
-        minutes,
+        minutes: map[dateString] || 0,
       });
     }
     return data;
   };
 
   useEffect(() => {
-    const data = generateTrailing30DaysData();
+    const data = buildTrailing30DaysData(sessionsMap);
     setEngagementData(data);
-    if (data.length > 0) {
-      setSelectedHeatmapDay(data[data.length - 1]); // default to today
+    if (data.length > 0 && !selectedHeatmapDay) {
+      setSelectedHeatmapDay(data[data.length - 1]);
     }
-  }, []);
+  }, [sessionsMap]);
 
-  const handleLogStudyTime = (minutes: number) => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const stored = localStorage.getItem('gma_study_sessions');
-    let sessionsMap: { [key: string]: number } = {};
-    if (stored) {
-      try {
-        sessionsMap = JSON.parse(stored);
-      } catch {}
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) {
+      setSessionsMap({});
+      return;
     }
-    sessionsMap[todayStr] = (sessionsMap[todayStr] || 0) + minutes;
-    localStorage.setItem('gma_study_sessions', JSON.stringify(sessionsMap));
-    
-    // Re-generate chart data
-    setEngagementData(generateTrailing30DaysData());
+
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - 30);
+    const startStr = startDate.toISOString().split('T')[0];
+
+    supabase
+      .from('study_sessions')
+      .select('study_date, minutes')
+      .eq('user_id', user.id)
+      .gte('study_date', startStr)
+      .then(({ data, error }) => {
+        if (!active || error || !data) return;
+        const map: Record<string, number> = {};
+        data.forEach((row: any) => {
+          map[String(row.study_date)] = Number(row.minutes || 0);
+        });
+        setSessionsMap(map);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  const handleLogStudyTime = async (minutes: number) => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const nextTotal = (sessionsMap[todayStr] || 0) + minutes;
+    const nextMap = { ...sessionsMap, [todayStr]: nextTotal };
+    setSessionsMap(nextMap);
+
+    if (user?.id) {
+      const { error } = await supabase.from('study_sessions').upsert(
+        {
+          user_id: user.id,
+          study_date: todayStr,
+          minutes: nextTotal,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id,study_date' }
+      );
+      if (error) {
+        console.warn('Study session sync notice:', error.message);
+        toast.error('Could not save study session to your account.');
+        return;
+      }
+    }
+
     toast.success(`Logged ${minutes} minutes of active learning! Dashboard heatmap updated.`);
   };
 
@@ -837,55 +865,28 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
               </CardContent>
             </Card>
 
-            <div className="space-y-4 sm:space-y-6">
-              <Card className="rounded-2xl shadow-sm border-gray-100 h-full">
-                <CardContent className="p-5 sm:p-6">
-                  <h2 
-                    className="text-base sm:text-lg font-bold mb-3 sm:mb-4 cursor-pointer hover:underline"
+            <Card className="rounded-2xl shadow-sm border-gray-100">
+              <CardContent className="p-5 sm:p-6">
+                <h2 
+                  className="text-base sm:text-lg font-bold mb-3 sm:mb-4 cursor-pointer hover:underline"
+                  onClick={() => navigate('/assignments')}
+                >
+                  Assignment List
+                </h2>
+                <div className="flex flex-col gap-2 sm:gap-3">
+                  <input type="file" className="border border-gray-200 bg-gray-50 p-2 text-xs sm:text-sm rounded-lg w-full" />
+                  <Button 
+                    className="bg-[#1a1a1a] hover:bg-black w-full rounded-xl text-sm sm:text-base"
                     onClick={() => navigate('/assignments')}
                   >
-                    Assignment List
-                  </h2>
-                  <div className="flex flex-col gap-2 sm:gap-3">
-                    <input type="file" className="border border-gray-200 bg-gray-50 p-2 text-xs sm:text-sm rounded-lg w-full" />
-                    <Button 
-                      className="bg-[#1a1a1a] hover:bg-black w-full rounded-xl text-sm sm:text-base"
-                      onClick={() => navigate('/assignments')}
-                    >
-                      Submit Assignment
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card className="rounded-2xl shadow-sm border-gray-100 sm:hidden lg:block">
-                <CardContent className="p-5 sm:p-6">
-                  <h2 
-                    className="text-base sm:text-lg font-bold mb-3 sm:mb-4 cursor-pointer hover:underline"
-                    onClick={() => navigate('/attendance')}
-                  >
-                    Attendance Overview
-                  </h2>
-                  <div className="flex flex-col gap-2 sm:gap-3">
-                    <Button 
-                      className="bg-[#1a1a1a] hover:bg-black w-full rounded-xl text-sm sm:text-base"
-                      onClick={() => navigate('/attendance')}
-                    >
-                      Check In Now
-                    </Button>
-                    <p 
-                      className="text-xs sm:text-sm text-gray-500 font-medium text-center cursor-pointer hover:text-gray-900 hover:underline transition-colors"
-                      onClick={() => navigate('/attendance')}
-                    >
-                      Attendance Rate: 85%
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
+                    Submit Assignment
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
           </div>
-          
-          <Card className="rounded-2xl shadow-sm border-gray-100 hidden sm:block lg:hidden">
+
+          <Card className="rounded-2xl shadow-sm bg-white dark:bg-zinc-900">
             <CardContent className="p-5 sm:p-6">
               <h2 
                 className="text-base sm:text-lg font-bold mb-3 sm:mb-4 cursor-pointer hover:underline"
@@ -901,7 +902,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
                   Check In Now
                 </Button>
                 <p 
-                  className="text-xs sm:text-sm text-gray-500 font-medium text-center cursor-pointer hover:text-gray-900 hover:underline transition-colors"
+                  className="text-xs sm:text-sm text-gray-500 dark:text-zinc-400 font-medium text-center cursor-pointer hover:text-gray-900 dark:hover:text-white hover:underline transition-colors"
                   onClick={() => navigate('/attendance')}
                 >
                   Attendance Rate: 85%
@@ -910,29 +911,20 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
             </CardContent>
           </Card>
 
-          <Card className="rounded-2xl shadow-sm border-gray-100">
-            <CardContent className="p-5 sm:p-6 space-y-3">
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-[#ff4e00]" />
-                <h2 className="text-base sm:text-lg font-bold">Secretariat Contact Desks</h2>
+          <Card className="rounded-3xl shadow-sm bg-white dark:bg-zinc-900 overflow-hidden">
+            <div className="bg-gradient-to-br from-[#0A1F44] to-[#132d5e] px-5 py-4 text-white">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#cca568]/20 flex items-center justify-center shrink-0">
+                  <Mail className="w-5 h-5 text-[#e2c288]" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold leading-tight">Secretariat Contact Desks</h2>
+                  <p className="text-[11px] text-white/75 mt-0.5">Direct Golden Minds Africa offices</p>
+                </div>
               </div>
-              <div className="space-y-2 text-xs">
-                {[
-                  { label: 'Protocol', email: 'protocol@goldenmindsafrica.co.za' },
-                  { label: 'General Enquiries', email: 'enquire@goldenmindsafrica.co.za' },
-                  { label: 'Chapters', email: 'chapters@goldenmindsafrica.co.za' },
-                  { label: 'Partnerships', email: 'partnership@goldenmindsafrica.co.za' },
-                ].map((desk) => (
-                  <a
-                    key={desk.email}
-                    href={`mailto:${desk.email}`}
-                    className="block p-2.5 rounded-xl bg-gray-50 hover:bg-gray-100 border border-gray-100 transition-colors"
-                  >
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#5A5A40]">{desk.label}</span>
-                    <span className="font-medium text-gray-800 break-all">{desk.email}</span>
-                  </a>
-                ))}
-              </div>
+            </div>
+            <CardContent className="p-4 sm:p-5">
+              <SecretariatDesks variant="compact" />
             </CardContent>
           </Card>
         </div>

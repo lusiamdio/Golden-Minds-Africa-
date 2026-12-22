@@ -9,13 +9,13 @@ interface ProtectedRouteProps {
 }
 
 export default function ProtectedRoute({ children }: ProtectedRouteProps) {
-  const { user, loading, isSuperAdmin } = useAuth();
+  const { user, loading, isAdminStaff } = useAuth();
 
   useEffect(() => {
-    if (!loading && !isSuperAdmin && user) {
-      toast.error('Access denied: administrator permissions are required.');
+    if (!loading && !isAdminStaff && user) {
+      toast.error('Access denied: administrative staff permissions are required.');
     }
-  }, [loading, isSuperAdmin, user]);
+  }, [loading, isAdminStaff, user]);
 
   if (loading) {
     return (
@@ -28,7 +28,7 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
     );
   }
 
-  if (!isSuperAdmin) {
+  if (!isAdminStaff) {
     return <Navigate to="/" replace />;
   }
 

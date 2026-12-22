@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { Award, Star, Trophy, Target, Zap, Shield, Crown, Medal, TrendingUp, FileText } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { jsPDF } from 'jspdf';
 import { toast } from 'sonner';
 
@@ -40,8 +41,29 @@ const BADGES = [
 ];
 
 export default function Achievements() {
-  const { profile } = useAuth();
+  const { user, profile } = useAuth();
   const navigate = useNavigate();
+  const [completedCount, setCompletedCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id || !isSupabaseConfigured) {
+      setCompletedCount(0);
+      return;
+    }
+    supabase
+      .from('learning_progress')
+      .select('is_read, quiz_score, quiz_attempted')
+      .eq('user_id', user.id)
+      .then(({ data, error }) => {
+        if (!active || error || !data) return;
+        const done = data.filter((r: any) => r.is_read && r.quiz_attempted && Number(r.quiz_score || 0) === 100).length;
+        setCompletedCount(done);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const score = profile?.participation_score || 0;
   const level = Math.floor(score / 50) + 1;
@@ -230,8 +252,8 @@ export default function Achievements() {
                 <span className="font-bold text-base sm:text-lg">{profile?.attendance_streak || 0} days</span>
               </div>
               <div className="flex justify-between items-center p-3 bg-gray-50 rounded-xl">
-                <span className="text-sm sm:text-base text-gray-600 font-medium">Global Rank</span>
-                <span className="font-bold text-base sm:text-lg text-[#ff4e00]">Top 15%</span>
+                <span className="text-sm sm:text-base text-gray-600 font-medium">Sessions Completed</span>
+                <span className="font-bold text-base sm:text-lg text-[#ff4e00]">{completedCount} / 18</span>
               </div>
             </div>
           </motion.div>

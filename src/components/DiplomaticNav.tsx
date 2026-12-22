@@ -46,7 +46,7 @@ export default function DiplomaticNav({ onOpenPortal, activeLanguage, onChangeLa
   ];
 
   return (
-    <header className={`fixed top-0 left-0 right-0 z-40 transition-all duration-500 ${
+    <header data-menu-bar="true" className={`fixed top-0 left-0 right-0 z-40 transition-all duration-500 ${
       isScrolled
         ? 'bg-[#08080A]/90 backdrop-blur-xl py-3 shadow-2xl'
         : 'bg-gradient-to-b from-black/80 via-black/40 to-transparent py-5'

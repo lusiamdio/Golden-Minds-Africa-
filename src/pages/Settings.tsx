@@ -1,41 +1,70 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Bell, Lock, Eye, Globe, Moon, Sun, Monitor, Save, Loader2, Shield, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTheme } from '../contexts/ThemeContext';
+import { useAuth } from '../contexts/AuthContext';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import SecretariatDesks from '../components/SecretariatDesks';
 
 type SettingsTab = 'notifications' | 'privacy' | 'appearance' | 'language' | 'contact';
 
+const DEFAULT_PREFS = {
+  emailNotifications: true,
+  pushNotifications: true,
+  mentorshipAlerts: true,
+  profileVisibility: 'fellows',
+  showEmailPublicly: false,
+  twoFactorReminders: true,
+  language: 'en',
+  timezone: 'Africa/Johannesburg',
+};
+
 export default function Settings() {
+  const { user } = useAuth();
   const [activeSection, setActiveSection] = useState<SettingsTab>('notifications');
   const [isSaving, setIsSaving] = useState(false);
   const { theme, setTheme } = useTheme();
+  const [prefs, setPrefs] = useState<typeof DEFAULT_PREFS>(DEFAULT_PREFS);
 
-  const [prefs, setPrefs] = useState(() => {
-    try {
-      const saved = localStorage.getItem('gma_user_settings');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return {
-      emailNotifications: true,
-      pushNotifications: true,
-      mentorshipAlerts: true,
-      profileVisibility: 'fellows',
-      showEmailPublicly: false,
-      twoFactorReminders: true,
-      language: 'en',
-      timezone: 'Africa/Johannesburg',
+  useEffect(() => {
+    let active = true;
+    if (!user?.id || !isSupabaseConfigured) return;
+
+    supabase
+      .from('user_settings')
+      .select('preferences')
+      .eq('user_id', user.id)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!active || error || !data?.preferences) return;
+        setPrefs({ ...DEFAULT_PREFS, ...(data.preferences as Partial<typeof DEFAULT_PREFS>) });
+      });
+
+    return () => {
+      active = false;
     };
-  });
+  }, [user?.id]);
 
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      localStorage.setItem('gma_user_settings', JSON.stringify(prefs));
-    } catch {}
-    setTimeout(() => {
+      if (user?.id && isSupabaseConfigured) {
+        const { error } = await supabase.from('user_settings').upsert(
+          {
+            user_id: user.id,
+            preferences: prefs,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id' }
+        );
+        if (error) throw error;
+      }
+      toast.success('Settings saved to your account.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not save settings.');
+    } finally {
       setIsSaving(false);
-      toast.success('Settings saved successfully.');
-    }, 500);
+    }
   };
 
   return (
@@ -257,46 +286,20 @@ export default function Settings() {
           )}
 
           {activeSection === 'contact' && (
-            <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-sm border border-gray-200 dark:border-zinc-800 p-6 sm:p-8 space-y-5">
-              <div>
-                <h2 className="text-xl font-bold text-gray-900 dark:text-white">Secretariat & Official Contact Desks</h2>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                  Connect directly with the Golden Minds Africa offices below.
-                </p>
+            <div className="bg-white dark:bg-zinc-900 rounded-3xl shadow-sm overflow-hidden">
+              <div className="bg-gradient-to-br from-[#0A1F44] to-[#132d5e] px-6 sm:px-8 py-6 text-white flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-[#cca568]/20 flex items-center justify-center shrink-0">
+                  <Mail className="w-6 h-6 text-[#e2c288]" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-bold leading-tight">Secretariat & Official Contact Desks</h2>
+                  <p className="text-sm text-white/75 mt-1">
+                    Connect directly with the Golden Minds Africa offices below.
+                  </p>
+                </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  {
-                    title: 'Protocol & Diplomatic Affairs',
-                    email: 'protocol@goldenmindsafrica.co.za',
-                    desc: 'Official delegations, summits, and diplomatic matters.'
-                  },
-                  {
-                    title: 'General Enquiries',
-                    email: 'enquire@goldenmindsafrica.co.za',
-                    desc: 'Fellowship support, accreditation, and general inquiries.'
-                  },
-                  {
-                    title: 'Continental Chapters',
-                    email: 'chapters@goldenmindsafrica.co.za',
-                    desc: 'National chapters, local hubs, and chapter coordination.'
-                  },
-                  {
-                    title: 'Partnerships & Alliances',
-                    email: 'partnership@goldenmindsafrica.co.za',
-                    desc: 'Institutional alliances, sponsors, and MoU requests.'
-                  },
-                ].map((item) => (
-                  <a
-                    key={item.email}
-                    href={`mailto:${item.email}`}
-                    className="p-4 rounded-xl border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-800/60 hover:border-[#cca568] transition-colors block"
-                  >
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#5A5A40] dark:text-[#cca568]">{item.title}</p>
-                    <p className="text-sm font-semibold text-gray-900 dark:text-white mt-1 break-all">{item.email}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">{item.desc}</p>
-                  </a>
-                ))}
+              <div className="p-6 sm:p-8">
+                <SecretariatDesks variant="grid" />
               </div>
             </div>
           )}
