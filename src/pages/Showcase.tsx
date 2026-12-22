@@ -61,7 +61,9 @@ interface ShowcasePost {
   id: string;
   title: string;
   content: string;
+  author_id: string;
   author_name: string;
+  type: string;
   category: string;
   created_at: string;
 }
@@ -99,11 +101,41 @@ export default function Showcase() {
       try {
         const { data, error } = await supabase
           .from('posts')
-          .select('id, title, content, author_name, category, created_at')
+          .select('id, title, content, author_id, type, tags, created_at')
           .order('created_at', { ascending: false })
           .limit(24);
         if (!error && data && mounted) {
-          setShowcasePosts(data as ShowcasePost[]);
+          const authorIds = Array.from(new Set(data.map((p: any) => p.author_id).filter(Boolean)));
+          const nameMap: Record<string, string> = {};
+          if (authorIds.length > 0) {
+            const { data: profilesData } = await supabase
+              .from('profiles')
+              .select('id, full_name')
+              .in('id', authorIds);
+            if (Array.isArray(profilesData)) {
+              profilesData.forEach((pr: any) => {
+                nameMap[String(pr.id)] = String(pr.full_name || 'Fellow');
+              });
+            }
+          }
+
+          const mapped: ShowcasePost[] = data.map((p: any) => {
+            const rawType = String(p.type || 'article');
+            const label = rawType.charAt(0).toUpperCase() + rawType.slice(1);
+            return {
+              id: String(p.id),
+              title: String(p.title || 'Fellowship Post'),
+              content: String(p.content || ''),
+              author_id: String(p.author_id || ''),
+              author_name: nameMap[String(p.author_id)] || 'Fellow',
+              type: rawType,
+              category: label,
+              created_at: String(p.created_at || ''),
+            };
+          });
+          setShowcasePosts(mapped);
+        } else if (error) {
+          console.warn('Unable to load showcase posts:', error.message);
         }
       } catch (err) {
         console.warn('Unable to load showcase posts:', err);

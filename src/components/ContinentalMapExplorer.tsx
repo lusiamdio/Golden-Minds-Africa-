@@ -23,7 +23,7 @@ const REGIONS_DATA: RegionData[] = [
     name: 'Southern Africa Hub',
     countriesCount: 10,
     hubCity: 'Cape Town, Western Cape, South Africa',
-    leader: 'Lusimanadio Soki Simao & Regional Secretariat',
+    leader: 'Lusimadio Soki Simao & Regional Secretariat',
     activeFellows: 28400,
     projectsCount: 38,
     keyProjects: ['Decentralized Clean Microgrids Initiative', 'SADC Youth Public Policy Fellowship', 'Southern Africa Water Sovereignty Lab'],

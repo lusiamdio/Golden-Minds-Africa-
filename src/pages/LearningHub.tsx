@@ -880,7 +880,7 @@ function LearningHubMain() {
 }
 
 function SessionBriefReader() {
-  const { user } = useAuth();
+  const { user, accessToken } = useAuth();
   const { materialId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -1085,27 +1085,55 @@ function SessionBriefReader() {
     }, 500);
   };
 
-  const handleSubmitQuiz = () => {
+  const handleSubmitQuiz = async () => {
     if (Object.keys(answers).length < session.quiz.length) {
       toast.error('Please answer every knowledge check question first.');
       return;
     }
-    const correct = session.quiz.reduce(
-      (acc, q, idx) => acc + (answers[idx] === q.correctIndex ? 1 : 0),
-      0
-    );
-    const score = Math.round((correct / session.quiz.length) * 100);
-    setQuizSubmitted(true);
-    persistProgress({
-      read: true,
-      quizScore: Math.max(currentProg.quizScore, score),
-      quizAttempted: true,
-    });
-    if (score === 100) {
-      toast.success(`Perfect score (${score}%). Session ${session.sessionNumber} completed!`);
-    } else {
-      toast.info(`Score: ${score}%. Review the explanations below to strengthen mastery.`);
+
+    const answerList = session.quiz.map((_, idx) => answers[idx]);
+
+    if (user?.id && accessToken) {
+      try {
+        const res = await fetch('/api/learning/quiz/submit', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            sessionId: session.id,
+            answers: answerList,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          toast.error(data?.error || 'Could not grade quiz right now. Please try again.');
+          return;
+        }
+        const score = Number(data.score ?? 0);
+        setQuizSubmitted(true);
+        setProgress((prev) => ({
+          ...prev,
+          [session.id]: {
+            read: true,
+            quizScore: Math.max(prev[session.id]?.quizScore || 0, score),
+            quizAttempted: true,
+          },
+        }));
+        if (score === 100) {
+          toast.success(`Perfect score (${score}%). Session ${session.sessionNumber} completed!`);
+        } else {
+          toast.info(`Score: ${score}%. Review the explanations below to strengthen mastery.`);
+        }
+        return;
+      } catch {
+        toast.error('Unable to reach grading server. Please try again.');
+        return;
+      }
     }
+
+    toast.error('Please sign in to submit and record your quiz score.');
   };
 
   const completionPercent = getSessionCompletion(currentProg);

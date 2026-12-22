@@ -61,7 +61,8 @@ export default function Settings() {
       }
       toast.success('Settings saved to your account.');
     } catch (err: any) {
-      toast.error(err?.message || 'Could not save settings.');
+      console.warn('Failed to save settings:', err?.message || err);
+      toast.error('Could not save settings. Please try again.');
     } finally {
       setIsSaving(false);
     }

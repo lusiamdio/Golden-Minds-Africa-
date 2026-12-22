@@ -14,7 +14,7 @@ const SEARCH_DATABASE = [
   { type: 'Research', title: 'The AfCFTA Youth Trade Manifesto 2026', link: '#newsroom' },
   { type: 'Research', title: 'Pan-African Governance Framework Whitepaper', link: '#newsroom' },
   { type: 'Research', title: 'Congo Basin Critical Minerals Diplomacy', link: '#newsroom' },
-  { type: 'Leader', title: 'Lusimanadio Soki Simao - Founder & President', link: '#leadership' },
+  { type: 'Leader', title: 'Lusimadio Soki Simao - Founder & President', link: '#leadership' },
   { type: 'Leader', title: 'Dr. Amina Diop - Senior Diplomatic Advisor', link: '#leadership' }
 ];
 

@@ -25,7 +25,7 @@ export default function PresidentialWelcome() {
               <div className="relative rounded-2xl overflow-hidden aspect-[4/5] border border-white/10 group">
                 <img
                   src={executiveImage}
-                  alt="Lusimanadio Soki Simao - Founder & President"
+                  alt="Lusimadio Soki Simao - Founder & President"
                   className="w-full h-full object-cover object-top filter saturate-[0.95] group-hover:scale-105 transition-transform duration-700"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent" />
@@ -35,7 +35,7 @@ export default function PresidentialWelcome() {
                   <div className="flex items-center gap-2 text-[#D4AF37] font-serif text-sm font-bold">
                     <ShieldCheck className="w-4 h-4" /> Founder & President
                   </div>
-                  <h4 className="text-xl font-serif font-bold mt-1 text-white">Lusimanadio Soki Simao</h4>
+                  <h4 className="text-xl font-serif font-bold mt-1 text-white">Lusimadio Soki Simao</h4>
                 </div>
               </div>
             </div>
@@ -65,7 +65,7 @@ export default function PresidentialWelcome() {
                 Distinguished Leaders, Esteemed Partners, and Fellow Africans: Welcome to our roundtable. We created this platform to serve as a high-level incubator for the continent’s brightest policy minds, entrepreneurs, scholars, and public servants.
               </p>
               <p>
-                From Kigali to Cape Town, Lagos to Cairo, our mandate is clear: bridge the gap between youth potential and institutional governance. Through our 150+ programs and policy labs, we empower over 100,000 young leaders annually to shape AU Agenda 2063, drive digital sovereignty, and advance sustainable development.
+                From Kigali to Cape Town, Lagos to Cairo, our mandate is clear: bridge the gap between youth potential and institutional governance. Through our fellowship cohorts and policy labs, we equip emerging African leaders to shape AU Agenda 2063, drive digital sovereignty, and advance sustainable development.
               </p>
             </div>
 
@@ -73,7 +73,7 @@ export default function PresidentialWelcome() {
             <div className="pt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
               <div>
                 <div className="font-serif italic text-2xl text-[#D4AF37] tracking-wider">
-                  Lusimanadio Soki Simao
+                  Lusimadio Soki Simao
                 </div>
                 <div className="text-xs text-white mt-1 uppercase tracking-widest font-semibold">
                   Founder & President
@@ -126,7 +126,7 @@ export default function PresidentialWelcome() {
                     "Building the Future of African Governance"
                   </h3>
                   <p className="text-sm text-gray-400">
-                    Keynote Address delivered at the Pan-African Youth Governance Conference by Lusimanadio Soki Simao, Founder & President.
+                    Keynote Address delivered at the Pan-African Youth Governance Conference by Lusimadio Soki Simao, Founder & President.
                   </p>
                   <div className="pt-2">
                     <span className="px-4 py-2 bg-emerald-500/20 text-emerald-400 text-xs font-semibold rounded-full border border-emerald-500/30 inline-flex items-center gap-1.5">

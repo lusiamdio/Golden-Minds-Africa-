@@ -190,7 +190,8 @@ function CertificationsMain() {
 
       toast.success('Leadership Brief submitted for Secretariat review. Your certificate unlocks once verified.');
     } catch (err: any) {
-      toast.error(err?.message || 'Submission failed. Please try again.');
+      console.warn('Capstone submission failed:', err?.message || err);
+      toast.error('Submission failed. Please check your connection and try again.');
     } finally {
       setIsSubmittingCapstone(false);
     }

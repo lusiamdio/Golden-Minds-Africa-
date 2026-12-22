@@ -233,6 +233,9 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!isAdminStaff || !isSupabaseConfigured || !user?.id || !hasHydratedFromServerRef.current) {
       return;
     }
+    if (key === 'site_config' && !isSuperAdmin) {
+      return;
+    }
 
     try {
       const { error } = await supabase
@@ -253,7 +256,7 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch (err) {
       console.error(`Exception saving ${key} to Supabase:`, err);
     }
-  }, [isAdminStaff, user?.id]);
+  }, [isAdminStaff, isSuperAdmin, user?.id]);
 
   // Persist each state strictly to Supabase public.admin_state (no localStorage fake seeds)
   useEffect(() => { saveToSupabase('site_config', siteConfig); }, [siteConfig]);
@@ -626,7 +629,7 @@ export const AdminStateProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         .then(({ error }) => {
           if (error) {
             console.warn('Could not persist role update to Supabase:', error.message);
-            toast.error(`Saved locally, but Supabase rejected role "${normalizedRole}": ${error.message}`);
+            toast.error('Could not save role update. Please try again or contact an administrator.');
           } else {
             logAdminAction(`Assigned role "${normalizedRole}" to "${username}"`, userId, 'Security');
             toast.success(`Role for "${username}" saved to Supabase.`);

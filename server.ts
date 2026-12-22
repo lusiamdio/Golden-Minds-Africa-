@@ -5,8 +5,11 @@ import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
 import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import Stripe from 'stripe';
+import helmet from 'helmet';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,8 +17,31 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const server = createServer(app);
 
-// Trust reverse proxy headers (e.g. X-Forwarded-Host) for origin validation in hosted environments
-app.set('trust proxy', true);
+// Trust a single reverse proxy hop (e.g. Cloud Run) rather than trusting arbitrary X-Forwarded-Host chains
+app.set('trust proxy', 1);
+
+// Security headers with CSP tailored for Supabase, YouTube embeds, avatars, and Google Fonts
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://*.supabase.co', 'https://ui-avatars.com', 'https://images.unsplash.com', 'https://*.ytimg.com', 'https://i.ytimg.com', 'https://lh3.googleusercontent.com'],
+        connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://api.stripe.com', 'https://api.deepseek.com', 'wss:', 'ws:'],
+        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com', 'https://checkout.stripe.com'],
+        mediaSrc: ["'self'", 'blob:', 'data:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+      },
+    },
+    crossOriginEmbedderPolicy: false,
+    hsts: process.env.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  })
+);
 
 const portArgIdx = process.argv.indexOf('--port');
 const cliPort = portArgIdx !== -1 ? parseInt(process.argv[portArgIdx + 1], 10) : NaN;
@@ -349,8 +375,80 @@ const liveLimiter = createUserRateLimiter(60_000, 5);
 const attendanceLimiter = createUserRateLimiter(60_000, 10);
 const paymentLimiter = createUserRateLimiter(60_000, 10);
 const researchLimiter = createUserRateLimiter(60_000, 12);
+const verifyLimiter = createUserRateLimiter(60_000, 20);
+const quizLimiter = createUserRateLimiter(60_000, 30);
+const newsletterLimiter = createUserRateLimiter(60_000, 6);
 
-function isAllowedOrigin(originHeader: string | undefined, hostHeader: string | undefined, forwardedHost?: string | string[]): boolean {
+// Server-only quiz answer key (never shipped in client bundle)
+let QUIZ_ANSWER_KEYS: Record<string, number[]> = {};
+try {
+  const keyPath = path.resolve(__dirname, 'server', 'quizAnswers.json');
+  if (fs.existsSync(keyPath)) {
+    QUIZ_ANSWER_KEYS = JSON.parse(fs.readFileSync(keyPath, 'utf-8'));
+  }
+} catch (err) {
+  console.warn('Could not load server quiz answer keys:', err);
+}
+
+const CERTIFICATE_AWARD_ROLES = new Set(['admin', 'secretary_general', 'program_director']);
+
+async function getServerUserRole(userId: string): Promise<string | null> {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !userId) return null;
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=role&limit=1`,
+      {
+        headers: {
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+      }
+    );
+    if (!res.ok) return null;
+    const rows: any = await res.json();
+    return Array.isArray(rows) && rows[0]?.role ? String(rows[0].role) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeServerAuditLog(actorId: string, adminName: string, action: string, target: string, category: string) {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/audit_logs`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({
+        actor_id: actorId,
+        admin_name: adminName,
+        action,
+        target,
+        category,
+      }),
+    });
+  } catch (err) {
+    console.warn('Server audit log write failed:', err);
+  }
+}
+
+function getConfiguredAppOrigin(): string | null {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (!configured) return null;
+  try {
+    const parsed = new URL(configured);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return `${parsed.protocol}//${parsed.host}`.toLowerCase();
+    }
+  } catch {}
+  return null;
+}
+
+function isAllowedOrigin(originHeader: string | undefined, hostHeader: string | undefined): boolean {
   if (!originHeader) return false;
   let parsedOrigin: URL;
   try {
@@ -364,14 +462,17 @@ function isAllowedOrigin(originHeader: string | undefined, hostHeader: string | 
     return true;
   }
 
-  const originHost = parsedOrigin.host.toLowerCase();
-  const candidates = new Set<string>();
-  if (hostHeader) candidates.add(hostHeader.toLowerCase());
-  if (typeof forwardedHost === 'string') {
-    forwardedHost.split(',').forEach((h) => candidates.add(h.trim().toLowerCase()));
+  const appOrigin = getConfiguredAppOrigin();
+  if (appOrigin && normalizedOrigin === appOrigin) {
+    return true;
   }
 
-  return candidates.has(originHost);
+  // Strictly match direct server Host header (never caller-supplied X-Forwarded-Host)
+  if (hostHeader && parsedOrigin.host.toLowerCase() === hostHeader.toLowerCase()) {
+    return true;
+  }
+
+  return false;
 }
 
 // Haversine distance in meters between two WGS84 coordinates
@@ -391,25 +492,18 @@ function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number)
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function resolveAppBaseUrl(req: Request): string {
-  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  if (configured) {
-    try {
-      const parsed = new URL(configured);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        return `${parsed.protocol}//${parsed.host}`;
-      }
-    } catch {}
-  }
+  const configured = getConfiguredAppOrigin();
+  if (configured) return configured;
 
   const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
-  if (originHeader && isAllowedOrigin(originHeader, req.headers.host, req.headers['x-forwarded-host'])) {
+  if (originHeader && isAllowedOrigin(originHeader, req.headers.host)) {
     try {
       const parsed = new URL(originHeader);
       return `${parsed.protocol}//${parsed.host}`;
     } catch {}
   }
 
-  const host = req.get('host') || `localhost:${PORT}`;
+  const host = req.headers.host || `localhost:${PORT}`;
   const proto = req.protocol === 'https' || req.protocol === 'http' ? req.protocol : 'https';
   return `${proto}://${host}`;
 }
@@ -504,7 +598,7 @@ app.post(
       try {
         const [postsRes, pubsRes] = await Promise.all([
           fetch(
-            `${SUPABASE_URL}/rest/v1/posts?select=id,title,content,author_name,category,created_at&order=created_at.desc&limit=50`,
+            `${SUPABASE_URL}/rest/v1/posts?select=id,title,content,author_id,type,tags,created_at&order=created_at.desc&limit=50`,
             { headers: userHeaders }
           ).catch(() => null),
           fetch(
@@ -515,18 +609,37 @@ app.post(
 
         if (postsRes && postsRes.ok) {
           const postsData: any = await postsRes.json();
-          if (Array.isArray(postsData)) {
+          if (Array.isArray(postsData) && postsData.length > 0) {
+            const authorIds = Array.from(new Set(postsData.map((p: any) => p.author_id).filter(Boolean)));
+            const authorNameMap: Record<string, string> = {};
+            if (authorIds.length > 0) {
+              const idFilter = authorIds.map((id) => `"${String(id).replace(/[^0-9a-f-]/gi, '')}"`).join(',');
+              const profRes = await fetch(
+                `${SUPABASE_URL}/rest/v1/profiles?id=in.(${encodeURIComponent(idFilter)})&select=id,full_name`,
+                { headers: adminHeaders }
+              ).catch(() => null);
+              if (profRes && profRes.ok) {
+                const profRows: any = await profRes.json();
+                if (Array.isArray(profRows)) {
+                  profRows.forEach((pr: any) => {
+                    authorNameMap[String(pr.id)] = String(pr.full_name || 'Fellow');
+                  });
+                }
+              }
+            }
+
             for (const p of postsData) {
               const title = String(p.title || 'Fellowship Post');
               const content = String(p.content || '');
-              const category = String(p.category || 'Ecosystem');
-              const score = matchScore(`${title} ${content} ${category}`);
+              const category = String(p.type || 'post');
+              const tagsText = Array.isArray(p.tags) ? p.tags.join(' ') : '';
+              const score = matchScore(`${title} ${content} ${category} ${tagsText}`);
               items.push({
                 id: `post-${p.id}`,
                 title,
                 source: 'Community Post',
                 type: category,
-                author: String(p.author_name || 'Fellow'),
+                author: authorNameMap[String(p.author_id)] || 'Fellow',
                 excerpt: content.slice(0, 260),
                 date: String(p.created_at || '').slice(0, 10),
                 route: '/ecosystem',
@@ -1068,43 +1181,358 @@ app.post(
   }
 );
 
-// 4. WebSocket Server for Live API Voice (Origin check + JWT auth + Rate limit)
+// 3c. Public Certificate Verification Registry (real Supabase lookup, passed=true only)
+app.get(
+  '/api/verify/:certificateCode',
+  (req, res, next) => verifyLimiter.middleware(req, res, next),
+  async (req: Request, res: Response) => {
+    const rawCode = String(req.params.certificateCode || '').trim().toUpperCase();
+    if (!rawCode || !/^[A-Z0-9-]{6,40}$/.test(rawCode)) {
+      return res.status(400).json({ error: 'Invalid certificate code format.' });
+    }
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      return res.status(503).json({ error: 'Verification registry is temporarily unavailable.' });
+    }
+
+    try {
+      const certRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/certifications?certificate_code=eq.${encodeURIComponent(rawCode)}&passed=eq.true&select=user_id,certificate_code,score,awarded_at,passed&limit=1`,
+        {
+          headers: {
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+        }
+      );
+
+      if (!certRes.ok) {
+        console.warn('Certificate verification query error:', certRes.status);
+        return res.status(502).json({ error: 'Unable to query verification registry.' });
+      }
+
+      const rows: any = await certRes.json();
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return res.status(404).json({ verified: false, error: 'No awarded certificate found for this code.' });
+      }
+
+      const cert = rows[0];
+      let holderName = 'Golden Minds Africa Fellow';
+      if (cert.user_id) {
+        const profRes = await fetch(
+          `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(cert.user_id)}&select=full_name&limit=1`,
+          {
+            headers: {
+              apikey: SUPABASE_SERVICE_ROLE_KEY,
+              Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+            },
+          }
+        ).catch(() => null);
+        if (profRes && profRes.ok) {
+          const profRows: any = await profRes.json();
+          if (Array.isArray(profRows) && profRows[0]?.full_name) {
+            holderName = String(profRows[0].full_name);
+          }
+        }
+      }
+
+      const numericScore = typeof cert.score === 'number' ? cert.score : null;
+      const classification =
+        numericScore === null
+          ? 'Graduate'
+          : numericScore >= 85
+          ? 'Distinction'
+          : numericScore >= 70
+          ? 'Merit'
+          : 'Pass';
+
+      return res.json({
+        verified: true,
+        certificate: {
+          certificateCode: String(cert.certificate_code),
+          name: holderName,
+          score: numericScore,
+          classification,
+          issueDate: cert.awarded_at || null,
+          issuer: 'Golden Minds Africa Fellowship',
+          track: 'Leadership, Governance & Global Affairs Fellowship',
+          status: 'Verified',
+        },
+      });
+    } catch (err) {
+      console.error('Certificate verification exception:', err);
+      return res.status(500).json({ error: 'Unable to verify certificate right now.' });
+    }
+  }
+);
+
+// 3d. Secretariat Capstone Review & Certificate Award Endpoints
+app.get('/api/admin/certifications', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(503).json({ error: 'Server database access is not configured.' });
+  }
+  const role = await getServerUserRole(user.id);
+  if (!role || !CERTIFICATE_AWARD_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Administrators, Secretary General, or Program Director may review certifications.' });
+  }
+
+  try {
+    const certRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/certifications?select=user_id,passed,score,capstone_brief,certificate_code,awarded_at,updated_at&order=updated_at.desc&limit=200`,
+      {
+        headers: {
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+      }
+    );
+    if (!certRes.ok) {
+      return res.status(502).json({ error: 'Unable to load certification submissions.' });
+    }
+    const certs: any[] = (await certRes.json()) || [];
+    const userIds = Array.from(new Set(certs.map((c) => c.user_id).filter(Boolean)));
+    const nameMap: Record<string, string> = {};
+    if (userIds.length > 0) {
+      const idFilter = userIds.map((id) => `"${String(id).replace(/[^0-9a-f-]/gi, '')}"`).join(',');
+      const profRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?id=in.(${encodeURIComponent(idFilter)})&select=id,full_name`,
+        {
+          headers: {
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+        }
+      ).catch(() => null);
+      if (profRes && profRes.ok) {
+        const profs: any[] = (await profRes.json()) || [];
+        profs.forEach((p) => {
+          nameMap[String(p.id)] = String(p.full_name || 'Fellow');
+        });
+      }
+    }
+
+    return res.json({
+      certifications: certs.map((c) => ({
+        userId: c.user_id,
+        fellowName: nameMap[String(c.user_id)] || 'Fellow',
+        passed: Boolean(c.passed),
+        score: c.score,
+        capstoneBrief: c.capstone_brief || '',
+        certificateCode: c.certificate_code || null,
+        awardedAt: c.awarded_at || null,
+        updatedAt: c.updated_at || null,
+      })),
+    });
+  } catch (err) {
+    console.error('Admin certifications list error:', err);
+    return res.status(500).json({ error: 'Unable to fetch certification submissions.' });
+  }
+});
+
+app.post('/api/admin/certifications/award', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(503).json({ error: 'Server database access is not configured.' });
+  }
+  const role = await getServerUserRole(user.id);
+  if (!role || !CERTIFICATE_AWARD_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Administrators, Secretary General, or Program Director may award certificates.' });
+  }
+
+  const targetUserId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+  const passed = Boolean(req.body?.passed);
+  const rawScore = Number(req.body?.score);
+
+  if (!UUID_REGEX.test(targetUserId)) {
+    return res.status(400).json({ error: 'Valid fellow userId is required.' });
+  }
+  if (!Number.isFinite(rawScore) || rawScore < 0 || rawScore > 100) {
+    return res.status(400).json({ error: 'Score must be a number between 0 and 100.' });
+  }
+
+  const score = Math.round(rawScore);
+  const nowIso = new Date().toISOString();
+  const year = new Date().getUTCFullYear();
+  const codeSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const certificateCode = passed ? `GMF-${year}-${codeSuffix}` : null;
+
+  try {
+    const patchRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/certifications?user_id=eq.${encodeURIComponent(targetUserId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation',
+        },
+        body: JSON.stringify({
+          passed,
+          score,
+          certificate_code: certificateCode,
+          awarded_at: passed ? nowIso : null,
+          updated_at: nowIso,
+        }),
+      }
+    );
+
+    if (!patchRes.ok) {
+      const errText = await patchRes.text();
+      console.warn('Certificate award patch failed:', patchRes.status, errText);
+      return res.status(502).json({ error: 'Could not update certification record.' });
+    }
+
+    const updatedRows: any[] = (await patchRes.json()) || [];
+    if (updatedRows.length === 0) {
+      return res.status(404).json({ error: 'Certification submission not found for this fellow.' });
+    }
+
+    await writeServerAuditLog(
+      user.id,
+      user.email || 'Secretariat',
+      passed ? `Awarded fellowship certificate (${certificateCode}, score ${score})` : `Reviewed capstone submission (not awarded, score ${score})`,
+      targetUserId,
+      'Security'
+    );
+
+    return res.json({
+      certification: updatedRows[0],
+    });
+  } catch (err) {
+    console.error('Certificate award exception:', err);
+    return res.status(500).json({ error: 'Unable to process certificate award.' });
+  }
+});
+
+// 3e. Server-Side Quiz Grading Endpoint (authoritative score written via service role)
+app.post(
+  '/api/learning/quiz/submit',
+  requireAuth,
+  (req, res, next) => quizLimiter.middleware(req, res, next),
+  async (req: AuthedRequest, res: Response) => {
+    const user = req.authUser!;
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    const answers = req.body?.answers;
+
+    if (!sessionId || !QUIZ_ANSWER_KEYS[sessionId]) {
+      return res.status(400).json({ error: 'Unknown curriculum session.' });
+    }
+    const key = QUIZ_ANSWER_KEYS[sessionId];
+    if (!Array.isArray(answers) || answers.length !== key.length) {
+      return res.status(400).json({ error: 'Please answer every knowledge check question.' });
+    }
+
+    let correct = 0;
+    for (let i = 0; i < key.length; i++) {
+      if (Number(answers[i]) === key[i]) correct++;
+    }
+    const score = Math.round((correct / key.length) * 100);
+
+    if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const upsertRes = await fetch(
+          `${SUPABASE_URL}/rest/v1/learning_progress?on_conflict=user_id,session_id`,
+          {
+            method: 'POST',
+            headers: {
+              apikey: SUPABASE_SERVICE_ROLE_KEY,
+              Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+              'Content-Type': 'application/json',
+              Prefer: 'resolution=merge-duplicates,return=minimal',
+            },
+            body: JSON.stringify({
+              user_id: user.id,
+              session_id: sessionId,
+              is_read: true,
+              quiz_score: score,
+              quiz_attempted: true,
+              updated_at: new Date().toISOString(),
+            }),
+          }
+        );
+        if (!upsertRes.ok) {
+          console.warn('Quiz score persist failed:', upsertRes.status, await upsertRes.text().catch(() => ''));
+          return res.status(502).json({ error: 'Score could not be recorded right now.' });
+        }
+      } catch (err) {
+        console.warn('Quiz score persist exception:', err);
+        return res.status(500).json({ error: 'Score could not be recorded right now.' });
+      }
+    }
+
+    return res.json({
+      sessionId,
+      correct,
+      total: key.length,
+      score,
+      correctIndices: key,
+    });
+  }
+);
+
+// 3f. Rate-limited Newsletter Subscription Endpoint
+const NEWSLETTER_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+app.post(
+  '/api/newsletter/subscribe',
+  (req, res, next) => newsletterLimiter.middleware(req, res, next),
+  async (req: Request, res: Response) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!email || email.length > 254 || !NEWSLETTER_EMAIL_REGEX.test(email)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      return res.status(503).json({ error: 'Newsletter service is temporarily unavailable.' });
+    }
+
+    try {
+      const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/subscribers`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({
+          email,
+          subscribed_at: new Date().toISOString(),
+          consent_at: new Date().toISOString(),
+        }),
+      });
+
+      if (insertRes.status === 409) {
+        return res.json({ success: true, message: 'This email is already subscribed to our dispatch.' });
+      }
+      if (!insertRes.ok) {
+        const body = await insertRes.text().catch(() => '');
+        if (/duplicate|unique/i.test(body)) {
+          return res.json({ success: true, message: 'This email is already subscribed to our dispatch.' });
+        }
+        console.warn('Newsletter insert error:', insertRes.status, body);
+        return res.status(502).json({ error: 'Unable to complete subscription right now.' });
+      }
+
+      return res.status(201).json({ success: true, message: 'Thank you for subscribing to the dispatch.' });
+    } catch (err) {
+      console.warn('Newsletter exception:', err);
+      return res.status(500).json({ error: 'Unable to complete subscription right now.' });
+    }
+  }
+);
+
+// 4. WebSocket Server for Live API Voice (Origin check + first-frame JWT auth + Rate limit)
 const wss = new WebSocketServer({ noServer: true });
 
-server.on('upgrade', async (request, socket, head) => {
+server.on('upgrade', (request, socket, head) => {
   const rawUrl = request.url || '';
   if (!rawUrl.startsWith('/api/gemini/live')) {
     return;
   }
 
-  // Validate Origin header to prevent Cross-Site WebSocket Hijacking (CSWSH)
-  if (!isAllowedOrigin(request.headers.origin, request.headers.host, request.headers['x-forwarded-host'])) {
+  // Validate Origin header strictly against configured origins & direct Host header
+  if (!isAllowedOrigin(request.headers.origin, request.headers.host)) {
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-    socket.destroy();
-    return;
-  }
-
-  let urlObj: URL;
-  try {
-    urlObj = new URL(rawUrl, `http://${request.headers.host || 'localhost'}`);
-  } catch {
-    socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-    socket.destroy();
-    return;
-  }
-
-  const token = urlObj.searchParams.get('token') || '';
-  const authResult = await verifySupabaseToken(token);
-  if (!authResult.user) {
-    const statusLine = authResult.status === 503 ? '503 Service Unavailable' : '401 Unauthorized';
-    socket.write(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\n\r\n`);
-    socket.destroy();
-    return;
-  }
-
-  const rateCheck = liveLimiter.check(authResult.user.id);
-  if (!rateCheck.allowed) {
-    socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;
   }
@@ -1114,105 +1542,147 @@ server.on('upgrade', async (request, socket, head) => {
   });
 });
 
-wss.on('connection', async (clientWs: WebSocket, request) => {
+wss.on('connection', (clientWs: WebSocket, request) => {
   let liveSession: any = null;
+  let authenticated = false;
 
-  try {
-    const ai = getAIClient();
-    const urlObj = new URL(request.url || '', `http://${request.headers.host || 'localhost'}`);
-    const voiceName = urlObj.searchParams.get('voice') || 'Zephyr';
-
-    liveSession = await ai.live.connect({
-      model: 'gemini-3.8-live',
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: { prebuiltVoiceConfig: { voiceName } },
-        },
-        systemInstruction: 'You are an intelligent audio guide for Golden Minds Africa. Keep responses punchy, relevant, and inspiring.',
-        outputAudioTranscription: {},
-        inputAudioTranscription: {},
-      },
-      callbacks: {
-        onopen: () => {
-          if (clientWs.readyState === WebSocket.OPEN) {
-            clientWs.send(JSON.stringify({ type: 'connected' }));
-          }
-        },
-        onmessage: (message: any) => {
-          if (clientWs.readyState === WebSocket.OPEN) {
-            clientWs.send(JSON.stringify({
-              type: 'message',
-              data: message,
-            }));
-          }
-        },
-        onerror: (err: any) => {
-          const parsed = parseGeminiError(err);
-          console.warn('Live API Session notice:', parsed.message);
-          if (clientWs.readyState === WebSocket.OPEN) {
-            clientWs.send(JSON.stringify({
-              type: 'error',
-              message: parsed.message,
-            }));
-          }
-        },
-        onclose: () => {
-          if (clientWs.readyState === WebSocket.OPEN) {
-            clientWs.send(JSON.stringify({ type: 'closed' }));
-            clientWs.close();
-          }
-        },
-      },
-    });
-
-    clientWs.on('message', (data: any) => {
-      try {
-        const parsed = JSON.parse(data.toString());
-        if (parsed.type === 'audio' && parsed.data) {
-          liveSession.sendRealtimeInput({
-            audio: { data: parsed.data, mimeType: parsed.mimeType || 'audio/pcm;rate=16000' },
-          });
-        } else if (parsed.type === 'text' && parsed.text) {
-          liveSession.sendRealtimeInput({
-            text: parsed.text,
-          });
-        }
-      } catch (parseErr) {
-        console.warn('Error handling client live message:', parseErr);
-      }
-    });
-
-    clientWs.on('close', () => {
-      try {
-        if (liveSession) {
-          liveSession.close();
-        }
-      } catch {}
-    });
-
-    clientWs.on('error', () => {
-      try {
-        if (liveSession) {
-          liveSession.close();
-        }
-      } catch {}
-    });
-  } catch (initErr: any) {
-    const parsed = parseGeminiError(initErr);
-    console.warn('Failed to initialize Gemini Live session:', parsed.message);
-    if (clientWs.readyState === WebSocket.OPEN) {
-      clientWs.send(JSON.stringify({
-        type: 'error',
-        message: parsed.message,
-      }));
-      clientWs.close();
+  const authTimeout = setTimeout(() => {
+    if (!authenticated && clientWs.readyState === WebSocket.OPEN) {
+      clientWs.send(JSON.stringify({ type: 'error', message: 'Authentication timeout.' }));
+      clientWs.close(4001, 'Auth timeout');
     }
-  }
+  }, 2000);
+
+  const startLiveSession = async (userId: string) => {
+    const rateCheck = liveLimiter.check(userId);
+    if (!rateCheck.allowed) {
+      clientWs.send(JSON.stringify({ type: 'error', message: 'Rate limit exceeded. Please try again shortly.' }));
+      clientWs.close(4029, 'Rate limit exceeded');
+      return;
+    }
+
+    try {
+      const ai = getAIClient();
+      const urlObj = new URL(request.url || '', `http://${request.headers.host || 'localhost'}`);
+      const voiceName = urlObj.searchParams.get('voice') || 'Zephyr';
+
+      liveSession = await ai.live.connect({
+        model: 'gemini-3.8-live',
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+          },
+          systemInstruction: 'You are an intelligent audio guide for Golden Minds Africa. Keep responses punchy, relevant, and inspiring.',
+          outputAudioTranscription: {},
+          inputAudioTranscription: {},
+        },
+        callbacks: {
+          onopen: () => {
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({ type: 'connected' }));
+            }
+          },
+          onmessage: (message: any) => {
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({
+                type: 'message',
+                data: message,
+              }));
+            }
+          },
+          onerror: (err: any) => {
+            const parsed = parseGeminiError(err);
+            console.warn('Live API Session notice:', parsed.message);
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({
+                type: 'error',
+                message: 'Voice session encountered an error.',
+              }));
+            }
+          },
+          onclose: () => {
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({ type: 'closed' }));
+              clientWs.close();
+            }
+          },
+        },
+      });
+    } catch (initErr: any) {
+      const parsed = parseGeminiError(initErr);
+      console.warn('Failed to initialize Gemini Live session:', parsed.message);
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify({
+          type: 'error',
+          message: 'Unable to start voice session right now.',
+        }));
+        clientWs.close();
+      }
+    }
+  };
+
+  clientWs.on('message', async (data: any) => {
+    try {
+      const parsed = JSON.parse(data.toString());
+      if (!authenticated) {
+        if (parsed.type !== 'auth' || typeof parsed.token !== 'string') {
+          clientWs.close(4001, 'Authentication required');
+          return;
+        }
+        clearTimeout(authTimeout);
+        const authResult = await verifySupabaseToken(parsed.token);
+        if (!authResult.user) {
+          clientWs.send(JSON.stringify({ type: 'error', message: 'Invalid session.' }));
+          clientWs.close(4001, 'Unauthorized');
+          return;
+        }
+        authenticated = true;
+        await startLiveSession(authResult.user.id);
+        return;
+      }
+
+      if (!liveSession) return;
+      if (parsed.type === 'audio' && parsed.data) {
+        liveSession.sendRealtimeInput({
+          audio: { data: parsed.data, mimeType: parsed.mimeType || 'audio/pcm;rate=16000' },
+        });
+      } else if (parsed.type === 'text' && parsed.text) {
+        liveSession.sendRealtimeInput({
+          text: parsed.text,
+        });
+      }
+    } catch (parseErr) {
+      console.warn('Error handling client live message:', parseErr);
+    }
+  });
+
+  clientWs.on('close', () => {
+    clearTimeout(authTimeout);
+    try {
+      if (liveSession) {
+        liveSession.close();
+      }
+    } catch {}
+  });
+
+  clientWs.on('error', () => {
+    clearTimeout(authTimeout);
+    try {
+      if (liveSession) {
+        liveSession.close();
+      }
+    } catch {}
+  });
 });
 
 // Setup Vite middleware in dev or static files in production
 async function startServer() {
+  // Return JSON 404 for unknown /api/* paths instead of serving index.html
+  app.all('/api/*', (_req, res) => {
+    return res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

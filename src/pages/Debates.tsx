@@ -77,6 +77,7 @@ function DebatesMain() {
         id: (Date.now() + 1).toString(),
         role: 'moderator',
         content: text,
+        team,
         score
       };
 
@@ -93,8 +94,8 @@ function DebatesMain() {
     }
   };
 
-  const teamAScore = messages.filter(m => m.role === 'moderator' && m.score && messages[messages.indexOf(m)-1]?.team === 'A').reduce((acc, m) => acc + (m.score || 0), 0);
-  const teamBScore = messages.filter(m => m.role === 'moderator' && m.score && messages[messages.indexOf(m)-1]?.team === 'B').reduce((acc, m) => acc + (m.score || 0), 0);
+  const teamAScore = messages.filter(m => m.role === 'moderator' && m.team === 'A' && typeof m.score === 'number').reduce((acc, m) => acc + (m.score || 0), 0);
+  const teamBScore = messages.filter(m => m.role === 'moderator' && m.team === 'B' && typeof m.score === 'number').reduce((acc, m) => acc + (m.score || 0), 0);
 
   return (
     <div className="max-w-5xl mx-auto h-[calc(100vh-6rem)] sm:h-[calc(100vh-8rem)] flex flex-col p-4 md:p-8">

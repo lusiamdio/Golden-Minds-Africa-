@@ -15,6 +15,7 @@ import { supabase } from '../lib/supabase';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
 import { useAdminState, Mentor, Publication, FellowContent, AuditLogItem } from '../contexts/AdminStateContext';
+import SecretariatCertificationsPanel from '../components/SecretariatCertificationsPanel';
 import {
   ALL_ROLE_OPTIONS,
   EXECUTIVE_STAFF_ROLES,
@@ -2194,10 +2195,12 @@ DIAGNOSIS RESULT: ${
                         Credential Verification Office
                       </h2>
                       <p className="text-gray-500 text-xs mt-1">
-                        Sign pending graduation certificates and custom recommendation letters requested by fellowship candidates.
+                        Review capstone briefs and award official verifiable fellowship certificates.
                       </p>
                     </div>
                   </div>
+
+                  <SecretariatCertificationsPanel />
 
                   {/* Floating Action Bar for Bulk Credentials Management */}
                   {selectedCertIds.length > 0 && (

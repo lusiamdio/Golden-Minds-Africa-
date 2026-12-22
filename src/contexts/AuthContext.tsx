@@ -251,6 +251,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...safeUpdates
     } = updatedData;
 
+    const isAllowedAvatarUrl = (value: unknown): value is string => {
+      if (typeof value !== 'string') return false;
+      const trimmed = value.trim();
+      if (!trimmed) return true;
+      if (trimmed.startsWith('/')) return true;
+      if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname.toLowerCase();
+        return (
+          host.endsWith('.supabase.co') ||
+          host === 'ui-avatars.com' ||
+          host === 'images.unsplash.com' ||
+          host === 'lh3.googleusercontent.com'
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    if (safeUpdates.avatar !== undefined && !isAllowedAvatarUrl(safeUpdates.avatar)) {
+      delete safeUpdates.avatar;
+    }
+
     try {
       setProfile((prev) => {
         if (!prev) return prev;
@@ -284,7 +309,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (isSupabaseConfigured) {
         const dbPayload: Record<string, any> = {};
         if (safeUpdates.name !== undefined) dbPayload.full_name = safeUpdates.name;
-        if (safeUpdates.avatar !== undefined) dbPayload.avatar_url = safeUpdates.avatar;
+        if (safeUpdates.avatar !== undefined && isAllowedAvatarUrl(safeUpdates.avatar)) {
+          dbPayload.avatar_url = safeUpdates.avatar.trim();
+        }
         if (safeUpdates.bio !== undefined) dbPayload.bio = safeUpdates.bio;
         if (safeUpdates.skills !== undefined) {
           dbPayload.skills = typeof safeUpdates.skills === 'string'

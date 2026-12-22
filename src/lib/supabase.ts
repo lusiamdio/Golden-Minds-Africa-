@@ -44,36 +44,31 @@ export async function subscribeToNewsletter(email: string): Promise<NewsletterRe
   }
 
   try {
-    const { error } = await supabase
-      .from('subscribers')
-      .insert([{ email: normalized, subscribed_at: new Date().toISOString() }]);
+    const response = await fetch('/api/newsletter/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: normalized }),
+    });
+    const data = await response.json().catch(() => ({}));
 
-    if (error) {
-      if (error.code === '23505') {
-        return {
-          success: true,
-          message: 'This email is already subscribed to our dispatch.',
-        };
-      }
-      console.error('Newsletter subscription failed:', error.message);
+    if (!response.ok) {
       return {
         success: false,
-        message: 'We could not complete your subscription right now. Please try again later.',
-        error: error.message,
+        message: data?.error || 'We could not complete your subscription right now. Please try again later.',
+        error: 'SUBSCRIBE_FAILED',
       };
     }
 
     return {
       success: true,
-      message: 'Thank you for subscribing to the dispatch.',
+      message: data?.message || 'Thank you for subscribing to the dispatch.',
     };
   } catch (err: any) {
-    const errMsg = err?.message || 'Unexpected network error.';
-    console.error('Newsletter subscription exception:', errMsg);
+    console.warn('Newsletter subscription exception:', err?.message || err);
     return {
       success: false,
       message: 'We could not complete your subscription right now. Please try again later.',
-      error: errMsg,
+      error: 'NETWORK_ERROR',
     };
   }
 }

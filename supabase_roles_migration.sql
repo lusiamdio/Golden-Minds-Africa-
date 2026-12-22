@@ -73,12 +73,18 @@ $$;
 REVOKE ALL ON FUNCTION "public"."is_admin_staff"() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION "public"."is_admin_staff"() TO anon, authenticated;
 
--- Allow admin staff to read admin_state for their scoped modules
+-- Allow admin staff to read admin_state only for their scoped modules
 DROP POLICY IF EXISTS "Admins can read admin_state" ON "public"."admin_state";
 CREATE POLICY "Admins can read admin_state"
 ON "public"."admin_state"
 FOR SELECT
-USING (public.is_admin_staff());
+USING (
+  public.is_admin()
+  OR (
+    public.is_admin_staff()
+    AND key IN ('publications', 'mentors', 'fellow_contents', 'virtual_rooms', 'membership_data', 'growth_data', 'debates')
+  )
+);
 
 -- Allow Information & Propaganda, Regional/National Directors, and full admins
 -- to manage publications & site content via admin_state while restricting sensitive keys.

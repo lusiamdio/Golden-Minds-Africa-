@@ -195,7 +195,8 @@ export default function Schedule() {
         .select('id')
         .single();
       if (error) {
-        toast.error(error.message || 'Could not save event.');
+        console.warn('Failed to create custom event:', error.message);
+        toast.error('Could not save event. Please try again.');
         return;
       }
       if (inserted?.id) createdId = inserted.id;

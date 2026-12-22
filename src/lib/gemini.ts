@@ -178,12 +178,14 @@ export class LiveClientSession {
 
     return new Promise((resolve, reject) => {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/api/gemini/live?voice=${encodeURIComponent(this.voice)}&token=${encodeURIComponent(token)}`;
+      const wsUrl = `${protocol}//${window.location.host}/api/gemini/live?voice=${encodeURIComponent(this.voice)}`;
 
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
-        // Connected to authenticated server proxy
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(JSON.stringify({ type: 'auth', token }));
+        }
       };
 
       this.ws.onmessage = (event) => {
