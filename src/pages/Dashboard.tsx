@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import Markdown from 'react-markdown';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, Cell } from 'recharts';
 import SecretariatDesks from '../components/SecretariatDesks';
+import { FELLOWSHIP_EVENTS } from '../data/fellowshipSchedule';
 
 export default function Dashboard() {
   const { user, profile } = useAuth();
@@ -20,6 +21,12 @@ export default function Dashboard() {
   const [nearbyHubs, setNearbyHubs] = useState('');
   const [findingHubs, setFindingHubs] = useState(false);
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
+  const [attendanceStats, setAttendanceStats] = useState<{ attended: number; totalSessions: number; rate: number | null }>({
+    attended: 0,
+    totalSessions: 0,
+    rate: null,
+  });
+  const [upcomingSchedule, setUpcomingSchedule] = useState<Array<{ id: string; title: string; subtitle: string; route: string }>>([]);
 
   // Trailing 30 days engagement heatmap data (synced with public.study_sessions)
   const [sessionsMap, setSessionsMap] = useState<Record<string, number>>({});
@@ -121,14 +128,15 @@ export default function Dashboard() {
     setRecapLoading(true);
     try {
       const greetingName = profile?.name?.split(' ')[0] || 'Fellow';
+      const nextLabel = nextSession?.title
+        ? `Upcoming session: ${nextSession.title}`
+        : 'Review your upcoming fellowship sessions in the Smart Calendar.';
       const prompt = `
-You are the Golden Minds Africa Fellowship briefing system. Synthesize a warm, encouraging, short morning recap for the fellow "${greetingName}".
-The recap MUST summarize:
-- Upcoming Tasks & Schedule: Attend Peer Mentorship circle with Advisor Marie Uwase at 4:00 PM today.
-- Pending Assignments: "Module 3: Leadership Philosophy Blueprint Submission" (Due tomorrow at 11:59 PM). "Cohort Debate Feedback Form" (due in 3 days).
-- New Ecosystem Highlights: Fellow Samuel Chike uploaded an Agritech East Africa Soil Science publication, and administrators verified 4 cyberdefense certifications.
-
-Style guidelines: Give a cheerful personalized morning greeting with no emojis. List the actionable task and pending assignments with bullet-points, and outline ecosystem updates in a brief sentence. Keep the layout clean, beautifully structured in Markdown format. Keep the entire response under 150 words.
+You are the Golden Minds Africa Fellowship briefing assistant. Write a concise, encouraging daily greeting (under 110 words, clean Markdown, no emojis) for "${greetingName}".
+Include only verified context:
+- ${nextLabel}
+- Encourage checking the Learning Hub for current weekly modules and the Attendance page to record participation.
+Do NOT invent fake names, mentors, assignments, deadlines, or publications.
       `.trim();
 
       let recapText = '';
@@ -140,11 +148,16 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
         console.warn("Daily recap generation notice:", callErr);
       }
 
-      setDailyRecap(recapText || `Good morning, ${greetingName}! Today's Focus:\n\n* **Peer Mentorship Circle**: Join Advisor Marie Uwase at 4:00 PM.\n* **Pending Assignment**: Module 3 Leadership Philosophy Blueprint (Due tomorrow at 11:59 PM).\n* **Ecosystem Highlight**: Fellow Samuel Chike published a new East Africa Agritech policy brief.`);
+      setDailyRecap(
+        recapText ||
+          `Good day, ${greetingName}!\n\n* **Schedule**: ${nextLabel}\n* **Learning Hub**: Continue your current module readings and session recordings.\n* **Attendance**: Open Attendance when your next session begins to record check-in.`
+      );
     } catch (err: any) {
       console.warn("Notice in fetchDailyRecap:", err);
       const greetingName = profile?.name?.split(' ')[0] || 'Fellow';
-      setDailyRecap(`Good morning, ${greetingName}!\n\n* **Upcoming Schedule**: Peer Mentorship session with Advisor Marie Uwase at 4:00 PM today.\n* **Pending Task**: Submit Module 3: Leadership Philosophy Blueprint (due tomorrow at 11:59 PM).\n* **Cohort Progress**: 4 cyberdefense policy papers verified today.`);
+      setDailyRecap(
+        `Good day, ${greetingName}!\n\n* **Schedule**: Check the Smart Calendar for upcoming fellowship sessions.\n* **Learning Hub**: Review this week's module materials and exercises.`
+      );
     } finally {
       setRecapLoading(false);
     }
@@ -192,6 +205,77 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
         if (active && leaderboardData && leaderboardData.length > 0) {
           setLeaderboard(leaderboardData);
         }
+
+        // Fetch real upcoming sessions from Supabase (fallback to published curriculum schedule)
+        const nowIso = new Date().toISOString();
+        const [liveSessionsRes, totalSessionsRes, myAttendanceRes] = await Promise.all([
+          supabase
+            .from('sessions')
+            .select('id, title, starts_at, venue_name')
+            .eq('is_active', true)
+            .gte('starts_at', nowIso)
+            .order('starts_at', { ascending: true })
+            .limit(3),
+          supabase
+            .from('sessions')
+            .select('id', { count: 'exact', head: true }),
+          user?.id
+            ? supabase
+                .from('attendance')
+                .select('id, status')
+                .eq('user_id', user.id)
+            : Promise.resolve({ data: [], error: null } as any),
+        ]);
+
+        if (active) {
+          const liveSessions = !liveSessionsRes.error && Array.isArray(liveSessionsRes.data)
+            ? liveSessionsRes.data
+            : [];
+
+          if (liveSessions.length > 0) {
+            setUpcomingSchedule(
+              liveSessions.slice(0, 2).map((s: any) => ({
+                id: String(s.id),
+                title: String(s.title || 'Fellowship Session'),
+                subtitle: s.starts_at
+                  ? new Date(s.starts_at).toLocaleString([], {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : 'Time TBD',
+                route: '/calendar',
+              }))
+            );
+          } else {
+            const todayStr = nowIso.slice(0, 10);
+            const upcomingCurriculum = FELLOWSHIP_EVENTS.filter((e) => e.date >= todayStr).slice(0, 2);
+            const fallbackCurriculum = upcomingCurriculum.length > 0
+              ? upcomingCurriculum
+              : FELLOWSHIP_EVENTS.slice(-2);
+            setUpcomingSchedule(
+              fallbackCurriculum.map((e) => ({
+                id: e.id,
+                title: e.title,
+                subtitle: `${e.date} · ${e.time}`,
+                route: `/calendar/events/${e.id}`,
+              }))
+            );
+          }
+
+          const totalCount = typeof totalSessionsRes.count === 'number' ? totalSessionsRes.count : 0;
+          const rows = !myAttendanceRes.error && Array.isArray(myAttendanceRes.data)
+            ? myAttendanceRes.data
+            : [];
+          const attendedCount = rows.filter((r: any) => r.status === 'present' || r.status === 'late').length;
+
+          setAttendanceStats({
+            attended: attendedCount,
+            totalSessions: totalCount,
+            rate: totalCount > 0 ? Math.min(100, Math.round((attendedCount / totalCount) * 100)) : null,
+          });
+        }
       } catch (error) {
         console.error("Error fetching dashboard data:", error);
       } finally {
@@ -205,7 +289,7 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
     return () => {
       active = false;
     };
-  }, [profile?.id]);
+  }, [profile?.id, user?.id]);
 
   const earnedBadges = [
     { id: 'pioneer', name: 'Pioneer', description: 'Joined the platform', icon: Award, color: 'text-purple-600', bg: 'bg-purple-50', earned: true },
@@ -849,18 +933,23 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
                   Your Schedule
                 </h2>
                 <div className="space-y-2 sm:space-y-3">
-                  <div 
-                    className="p-2 sm:p-3 border border-gray-100 bg-gray-50 rounded-xl text-xs sm:text-sm font-medium cursor-pointer hover:bg-gray-100 transition-colors"
-                    onClick={() => navigate('/calendar/events/w1a-leadership-modern-world-theory')}
-                  >
-                    W1A: Leadership in the Modern World - 14:00 GMT
-                  </div>
-                  <div 
-                    className="p-2 sm:p-3 border border-gray-100 bg-gray-50 rounded-xl text-xs sm:text-sm font-medium cursor-pointer hover:bg-gray-100 transition-colors"
-                    onClick={() => navigate('/calendar/events/w1b-leadership-modern-world-practice')}
-                  >
-                    W1B: Leadership Practice - 14:00 GMT
-                  </div>
+                  {upcomingSchedule.length > 0 ? (
+                    upcomingSchedule.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => navigate(item.route)}
+                        className="w-full text-left p-2.5 sm:p-3 bg-gray-100/80 dark:bg-zinc-800/70 rounded-xl text-xs sm:text-sm font-medium cursor-pointer hover:bg-gray-200/70 dark:hover:bg-zinc-800 transition-colors"
+                      >
+                        <span className="block text-gray-900 dark:text-white font-semibold leading-snug">{item.title}</span>
+                        <span className="block text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5">{item.subtitle}</span>
+                      </button>
+                    ))
+                  ) : (
+                    <p className="text-xs text-gray-500 dark:text-zinc-400">
+                      No upcoming sessions scheduled yet.
+                    </p>
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -905,7 +994,9 @@ Style guidelines: Give a cheerful personalized morning greeting with no emojis. 
                   className="text-xs sm:text-sm text-gray-500 dark:text-zinc-400 font-medium text-center cursor-pointer hover:text-gray-900 dark:hover:text-white hover:underline transition-colors"
                   onClick={() => navigate('/attendance')}
                 >
-                  Attendance Rate: 85%
+                  {attendanceStats.rate !== null
+                    ? `Attendance Rate: ${attendanceStats.rate}% (${attendanceStats.attended}/${attendanceStats.totalSessions} sessions)`
+                    : 'No attendance sessions recorded yet'}
                 </p>
               </div>
             </CardContent>
