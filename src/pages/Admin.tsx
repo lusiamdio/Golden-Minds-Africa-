@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
 import { useAdminState, Mentor, Publication, FellowContent, AuditLogItem } from '../contexts/AdminStateContext';
 import SecretariatCertificationsPanel from '../components/SecretariatCertificationsPanel';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 import {
   ALL_ROLE_OPTIONS,
   EXECUTIVE_STAFF_ROLES,
@@ -89,22 +90,8 @@ export default function Admin() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [authErrorAlert, setAuthErrorAlert] = useState('');
-  const [googleAuthConfigured, setGoogleAuthConfigured] = useState(false);
-  const [isInsideIframe, setIsInsideIframe] = useState(false);
 
   React.useEffect(() => {
-    try {
-      setIsInsideIframe(window.self !== window.top);
-    } catch {
-      setIsInsideIframe(true);
-    }
-    fetch('/api/auth/google/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.configured) setGoogleAuthConfigured(true);
-      })
-      .catch(() => {});
-
     const onGoogleErr = (ev: Event) => {
       const detail = (ev as CustomEvent<string>).detail;
       if (detail) setAuthErrorAlert(detail);
@@ -638,29 +625,14 @@ DIAGNOSIS RESULT: ${
             </button>
           </form>
 
-          {googleAuthConfigured && (
-            <div className="mt-4 relative z-10">
-              <div className="flex items-center gap-3 my-3">
-                <div className="flex-1 h-px bg-gray-200 dark:bg-gray-800" />
-                <span className="text-[10px] uppercase tracking-widest text-gray-400 font-semibold">or</span>
-                <div className="flex-1 h-px bg-gray-200 dark:bg-gray-800" />
-              </div>
-              <a
-                href={isInsideIframe ? '/api/auth/google/start?mode=popup&returnTo=/admin' : '/api/auth/google/start?returnTo=/admin'}
-                target={isInsideIframe ? '_blank' : undefined}
-                rel={isInsideIframe ? 'noopener noreferrer' : undefined}
-                className="w-full min-h-[48px] bg-white hover:bg-gray-50 text-[#1f1f1f] py-2.5 px-4 rounded-xl font-semibold text-sm shadow-sm flex items-center justify-center gap-2.5 transition-all"
-              >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path fill="#4285F4" d="M23.49 12.27c0-.82-.07-1.64-.22-2.43H12v4.6h6.46c-.28 1.5-1.12 2.77-2.38 3.62v3h3.85c2.25-2.07 3.56-5.12 3.56-8.79z" />
-                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.94l-3.85-3c-1.07.72-2.44 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.27v3.1C3.24 21.3 7.31 24 12 24z" />
-                  <path fill="#FBBC05" d="M5.25 14.24A7.18 7.18 0 0 1 4.87 12c0-.78.14-1.54.38-2.24v-3.1H1.27A11.99 11.99 0 0 0 0 12c0 1.93.46 3.76 1.27 5.34l3.98-3.1z" />
-                  <path fill="#EA4335" d="M12 4.79c1.76 0 3.34.61 4.58 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0 7.31 0 3.24 2.7 1.27 6.66l3.98 3.1C6.2 6.91 8.86 4.79 12 4.79z" />
-                </svg>
-                <span>Continue with Google</span>
-              </a>
-            </div>
-          )}
+          <div className="relative z-10">
+            <GoogleSignInButton
+              returnTo="/admin"
+              theme="outline"
+              onError={(msg) => setAuthErrorAlert(msg)}
+              onSuccess={() => setAuthErrorAlert('')}
+            />
+          </div>
 
           <div className="mt-8 text-center border-t border-gray-100 dark:border-gray-800 pt-5">
             <p className="text-[10px] text-gray-400 mt-2 leading-relaxed font-mono">

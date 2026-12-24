@@ -36,12 +36,12 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://accounts.google.com'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://accounts.google.com'],
         fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://*.supabase.co', 'https://ui-avatars.com', 'https://images.unsplash.com', 'https://*.ytimg.com', 'https://i.ytimg.com', 'https://lh3.googleusercontent.com'],
-        connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://api.stripe.com', 'https://api.deepseek.com', 'https://cdn.jsdelivr.net', 'wss:', 'ws:'],
-        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com', 'https://checkout.stripe.com'],
+        connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://api.stripe.com', 'https://api.deepseek.com', 'https://cdn.jsdelivr.net', 'https://accounts.google.com', 'https://oauth2.googleapis.com', 'wss:', 'ws:'],
+        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com', 'https://checkout.stripe.com', 'https://accounts.google.com'],
         frameAncestors: frameAncestorsList,
         mediaSrc: ["'self'", 'blob:', 'data:'],
         objectSrc: ["'none'"],
@@ -602,9 +602,88 @@ app.get('/api/auth/google/status', (req: Request, res: Response) => {
   const baseUrl = resolveAppBaseUrl(req).replace(/\/+$/, '');
   return res.json({
     configured: cfg.configured,
+    clientId: cfg.configured ? cfg.clientId : null,
     redirectUri: `${baseUrl}/api/auth/google/callback`,
   });
 });
+
+// Direct Google Identity Services ID-token verification endpoint.
+// Runs entirely over fetch() so preview iframes never hit top-level proxy redirects.
+app.post(
+  '/api/auth/google/token',
+  (req, res, next) => googleAuthLimiter.middleware(req, res, next),
+  async (req: Request, res: Response) => {
+    const cfg = getGoogleOAuthConfig();
+    if (!cfg.configured) {
+      return res.status(503).json({ error: 'Google sign-in is not configured on the server.' });
+    }
+
+    const credential = typeof req.body?.credential === 'string' ? req.body.credential.trim() : '';
+    const returnTo = sanitizeReturnPath(req.body?.returnTo);
+    if (!credential || credential.length > 4096) {
+      return res.status(400).json({ error: 'Missing or invalid Google sign-in token.' });
+    }
+
+    try {
+      const verifyRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`
+      );
+      const claims: any = await verifyRes.json().catch(() => null);
+      const validIssuer = claims?.iss === 'https://accounts.google.com' || claims?.iss === 'accounts.google.com';
+      const emailVerified = claims?.email_verified === true || claims?.email_verified === 'true';
+      const verifiedEmail = typeof claims?.email === 'string' ? claims.email.trim().toLowerCase() : '';
+      const expSec = Number(claims?.exp || 0);
+      const notExpired = expSec > Math.floor(Date.now() / 1000);
+
+      if (!verifyRes.ok || claims?.aud !== cfg.clientId || !validIssuer || !emailVerified || !verifiedEmail || !notExpired) {
+        console.warn('Google ID token verification failed on /api/auth/google/token.');
+        return res.status(401).json({ error: 'Google account verification failed. Please try again.' });
+      }
+
+      const fullName = typeof claims?.name === 'string' ? claims.name.trim().slice(0, 120) : '';
+      const picture = typeof claims?.picture === 'string' && claims.picture.startsWith('https://')
+        ? claims.picture.trim()
+        : '';
+
+      const linkRes = await fetch(`${cfg.supabaseUrl}/auth/v1/admin/generate_link`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.serviceKey,
+          Authorization: `Bearer ${cfg.serviceKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: 'magiclink',
+          email: verifiedEmail,
+          data: {
+            ...(fullName ? { full_name: fullName } : {}),
+            ...(picture ? { avatar_url: picture } : {}),
+          },
+        }),
+      });
+
+      const linkData: any = await linkRes.json().catch(() => null);
+      const tokenHash =
+        (typeof linkData?.hashed_token === 'string' && linkData.hashed_token) ||
+        (typeof linkData?.properties?.hashed_token === 'string' && linkData.properties.hashed_token) ||
+        '';
+
+      if (!linkRes.ok || !tokenHash) {
+        console.warn('Supabase session link creation failed:', linkRes.status, linkData?.msg || linkData?.error);
+        return res.status(502).json({ error: 'Unable to complete platform session sign-in.' });
+      }
+
+      return res.json({
+        tokenHash,
+        verifyType: 'magiclink',
+        returnTo,
+      });
+    } catch (err: any) {
+      console.warn('Google token auth error:', err?.message || err);
+      return res.status(500).json({ error: 'Authentication failed. Please try again.' });
+    }
+  }
+);
 
 app.get(
   '/api/auth/google/start',
