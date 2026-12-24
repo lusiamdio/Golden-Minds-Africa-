@@ -422,6 +422,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     });
 
+    const completeGoogleTokenHash = async (tokenHash: string, returnTo?: string) => {
+      try {
+        sessionStorage.setItem('gma_portal_active', 'true');
+        if (returnTo === '/admin') {
+          sessionStorage.setItem('intended_role', 'admin');
+        }
+        const { error } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: 'magiclink',
+        });
+        if (error) {
+          console.warn('Google session verification failed:', error.message);
+          window.dispatchEvent(
+            new CustomEvent('gma_google_auth_error', {
+              detail: 'Could not complete Google sign-in. Please try again.',
+            })
+          );
+        }
+      } catch (err) {
+        console.warn('Google session verification exception:', err);
+      }
+    };
+
+    // Process one-time Google OAuth token hash or error from URL fragment (never query string)
+    try {
+      const rawHash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+      if (rawHash.includes('google_token_hash=') || rawHash.includes('google_auth_error=')) {
+        const params = new URLSearchParams(rawHash);
+        const tokenHash = params.get('google_token_hash');
+        const authErr = params.get('google_auth_error');
+        const returnTo = params.get('return_to') || undefined;
+        // Strip fragment immediately so tokens never linger in browser history
+        window.history.replaceState(null, document.title, window.location.pathname + window.location.search);
+
+        if (tokenHash) {
+          completeGoogleTokenHash(tokenHash, returnTo);
+        } else if (authErr) {
+          window.dispatchEvent(new CustomEvent('gma_google_auth_error', { detail: authErr }));
+        }
+      }
+    } catch (err) {
+      console.warn('Could not parse OAuth return fragment:', err);
+    }
+
+    const handleOAuthPopupMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'gma_google_oauth' && typeof data.tokenHash === 'string' && data.tokenHash) {
+        completeGoogleTokenHash(data.tokenHash, typeof data.returnTo === 'string' ? data.returnTo : undefined);
+      } else if (data.type === 'gma_google_oauth_error' && typeof data.error === 'string') {
+        window.dispatchEvent(new CustomEvent('gma_google_auth_error', { detail: data.error }));
+      }
+    };
+    window.addEventListener('message', handleOAuthPopupMessage);
+
     const handleProfileSync = (event: Event) => {
       const customEvent = event as CustomEvent<UserProfile>;
       if (customEvent.detail && activeUserIdRef.current === customEvent.detail.id) {
@@ -443,6 +499,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       mounted = false;
       clearTimeout(safetyTimer);
       subscription.unsubscribe();
+      window.removeEventListener('message', handleOAuthPopupMessage);
       window.removeEventListener('gma_profile_updated', handleProfileSync);
     };
   }, [fetchProfile]);

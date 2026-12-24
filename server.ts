@@ -524,16 +524,264 @@ function resolveAppBaseUrl(req: Request): string {
   return `${proto}://${host}`;
 }
 
+const googleAuthLimiter = createUserRateLimiter(60_000, 15);
+
+function getGoogleOAuthConfig() {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.google_client_id || '').trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || process.env.google_client_secret || '').trim();
+  const serviceKey = (SUPABASE_SERVICE_ROLE_KEY_FOR_WEBHOOK || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const supabaseUrl = (SUPABASE_URL_FOR_WEBHOOK || process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  return {
+    clientId,
+    clientSecret,
+    serviceKey,
+    supabaseUrl,
+    configured: Boolean(clientId && clientSecret && supabaseUrl && serviceKey),
+  };
+}
+
 // Health check endpoint (minimal metadata only)
 app.get('/api/health', (_req, res) => {
+  const googleCfg = getGoogleOAuthConfig();
   res.json({
     status: 'ok',
     authConfigured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY),
+    googleOAuthConfigured: googleCfg.configured,
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     deepseekConfigured: Boolean((process.env.DEEPSEEK_API_KEY || '').trim()),
     stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
   });
 });
+
+interface PendingOAuthState {
+  codeVerifier: string;
+  nonce: string;
+  returnTo: string;
+  mode: 'redirect' | 'popup';
+  expiresAt: number;
+}
+
+const pendingGoogleStates = new Map<string, PendingOAuthState>();
+const googleStatePruneInterval = setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of pendingGoogleStates.entries()) {
+    if (entry.expiresAt <= now) {
+      pendingGoogleStates.delete(key);
+    }
+  }
+}, 60_000);
+googleStatePruneInterval.unref();
+
+function sanitizeReturnPath(raw: unknown): string {
+  if (typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return '/';
+  }
+  return trimmed.slice(0, 200);
+}
+
+function escapeJsonForInlineScript(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+}
+
+function renderOAuthErrorRedirect(res: Response, message: string, returnTo: string, mode: 'redirect' | 'popup') {
+  if (mode === 'popup') {
+    const payload = escapeJsonForInlineScript({ type: 'gma_google_oauth_error', error: message });
+    return res
+      .status(400)
+      .type('html')
+      .send(`<!doctype html><html><head><title>Sign-in Error</title></head><body style="background:#08080a;color:#f3f4f6;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;"><div><h2 style="color:#cca568;">Google Sign-In Could Not Complete</h2><p id="msg" style="color:#a1a1aa;"></p><button onclick="window.close()" style="margin-top:16px;padding:10px 20px;border:none;border-radius:10px;background:#cca568;color:#08080a;font-weight:700;cursor:pointer;">Close Window</button></div><script>const p=${payload};document.getElementById('msg').textContent=p.error;try{if(window.opener&&window.opener.location.origin===window.location.origin){window.opener.postMessage(p,window.location.origin);setTimeout(()=>window.close(),1200);}else if(window.opener){window.opener.postMessage(p,window.location.origin);}}catch(e){}</script></body></html>`);
+  }
+  const hash = new URLSearchParams({ google_auth_error: message, return_to: returnTo });
+  return res.redirect(`${returnTo}#${hash.toString()}`);
+}
+
+app.get('/api/auth/google/status', (req: Request, res: Response) => {
+  const cfg = getGoogleOAuthConfig();
+  const baseUrl = resolveAppBaseUrl(req).replace(/\/+$/, '');
+  return res.json({
+    configured: cfg.configured,
+    redirectUri: `${baseUrl}/api/auth/google/callback`,
+  });
+});
+
+app.get(
+  '/api/auth/google/start',
+  (req, res, next) => googleAuthLimiter.middleware(req, res, next),
+  (req: Request, res: Response) => {
+    const cfg = getGoogleOAuthConfig();
+    const returnTo = sanitizeReturnPath(req.query.returnTo);
+    const mode: 'redirect' | 'popup' = req.query.mode === 'popup' ? 'popup' : 'redirect';
+
+    if (!cfg.configured) {
+      return renderOAuthErrorRedirect(res, 'Google sign-in is not fully configured on the server yet.', returnTo, mode);
+    }
+
+    if (pendingGoogleStates.size > 500) {
+      const oldestKey = pendingGoogleStates.keys().next().value;
+      if (oldestKey) pendingGoogleStates.delete(oldestKey);
+    }
+
+    const state = crypto.randomBytes(24).toString('base64url');
+    const nonce = crypto.randomBytes(16).toString('base64url');
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+
+    pendingGoogleStates.set(state, {
+      codeVerifier,
+      nonce,
+      returnTo,
+      mode,
+      expiresAt: Date.now() + 10 * 60_000,
+    });
+
+    const baseUrl = resolveAppBaseUrl(req).replace(/\/+$/, '');
+    const redirectUri = `${baseUrl}/api/auth/google/callback`;
+
+    const authParams = new URLSearchParams({
+      client_id: cfg.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      nonce,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      prompt: 'select_account',
+    });
+
+    return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${authParams.toString()}`);
+  }
+);
+
+app.get(
+  '/api/auth/google/callback',
+  (req, res, next) => googleAuthLimiter.middleware(req, res, next),
+  async (req: Request, res: Response) => {
+    const rawState = typeof req.query.state === 'string' ? req.query.state : '';
+    const pending = rawState ? pendingGoogleStates.get(rawState) : undefined;
+    if (rawState) {
+      pendingGoogleStates.delete(rawState);
+    }
+
+    const returnTo = pending?.returnTo || '/';
+    const mode = pending?.mode || 'redirect';
+
+    if (!pending || pending.expiresAt < Date.now()) {
+      return renderOAuthErrorRedirect(res, 'Sign-in session expired. Please try again.', returnTo, mode);
+    }
+
+    if (typeof req.query.error === 'string' && req.query.error) {
+      return renderOAuthErrorRedirect(res, 'Google sign-in was cancelled or declined.', returnTo, mode);
+    }
+
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    if (!code) {
+      return renderOAuthErrorRedirect(res, 'Missing authorization code from Google.', returnTo, mode);
+    }
+
+    const cfg = getGoogleOAuthConfig();
+    if (!cfg.configured) {
+      return renderOAuthErrorRedirect(res, 'Google sign-in is not configured on the server.', returnTo, mode);
+    }
+
+    try {
+      const baseUrl = resolveAppBaseUrl(req).replace(/\/+$/, '');
+      const redirectUri = `${baseUrl}/api/auth/google/callback`;
+
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+          code_verifier: pending.codeVerifier,
+        }).toString(),
+      });
+
+      const tokenData: any = await tokenRes.json().catch(() => null);
+      if (!tokenRes.ok || !tokenData?.id_token) {
+        console.warn('Google token exchange failed:', tokenData?.error || tokenRes.status);
+        return renderOAuthErrorRedirect(res, 'Unable to verify Google sign-in token. Please try again.', returnTo, mode);
+      }
+
+      const verifyRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(tokenData.id_token)}`
+      );
+      const claims: any = await verifyRes.json().catch(() => null);
+      const validIssuer = claims?.iss === 'https://accounts.google.com' || claims?.iss === 'accounts.google.com';
+      const emailVerified = claims?.email_verified === true || claims?.email_verified === 'true';
+      const verifiedEmail = typeof claims?.email === 'string' ? claims.email.trim().toLowerCase() : '';
+      const nonceValid = !claims?.nonce || claims.nonce === pending.nonce;
+
+      if (!verifyRes.ok || claims?.aud !== cfg.clientId || !validIssuer || !emailVerified || !verifiedEmail || !nonceValid) {
+        console.warn('Google ID token claim verification failed.');
+        return renderOAuthErrorRedirect(res, 'Google account verification failed.', returnTo, mode);
+      }
+
+      const fullName = typeof claims?.name === 'string' ? claims.name.trim().slice(0, 120) : '';
+      const picture = typeof claims?.picture === 'string' && claims.picture.startsWith('https://')
+        ? claims.picture.trim()
+        : '';
+
+      // Create or look up the verified user in Supabase Auth without touching existing roles
+      const linkRes = await fetch(`${cfg.supabaseUrl}/auth/v1/admin/generate_link`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.serviceKey,
+          Authorization: `Bearer ${cfg.serviceKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: 'magiclink',
+          email: verifiedEmail,
+          data: {
+            ...(fullName ? { full_name: fullName } : {}),
+            ...(picture ? { avatar_url: picture } : {}),
+          },
+        }),
+      });
+
+      const linkData: any = await linkRes.json().catch(() => null);
+      const tokenHash =
+        (typeof linkData?.hashed_token === 'string' && linkData.hashed_token) ||
+        (typeof linkData?.properties?.hashed_token === 'string' && linkData.properties.hashed_token) ||
+        '';
+
+      if (!linkRes.ok || !tokenHash) {
+        console.warn('Supabase session link creation failed:', linkRes.status, linkData?.msg || linkData?.error);
+        return renderOAuthErrorRedirect(res, 'Unable to complete platform session sign-in.', returnTo, mode);
+      }
+
+      if (mode === 'popup') {
+        const payload = escapeJsonForInlineScript({
+          type: 'gma_google_oauth',
+          tokenHash,
+          verifyType: 'magiclink',
+          returnTo,
+        });
+        return res
+          .status(200)
+          .type('html')
+          .send(`<!doctype html><html><head><title>Signed In</title></head><body style="background:#08080a;color:#f3f4f6;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;"><div><h2 style="color:#cca568;">Signed in with Google</h2><p style="color:#a1a1aa;">Returning to Golden Minds Africa...</p></div><script>const p=${payload};try{if(window.opener){window.opener.postMessage(p,window.location.origin);setTimeout(()=>window.close(),300);}else{const h=new URLSearchParams({google_token_hash:p.tokenHash,google_type:p.verifyType,return_to:p.returnTo});window.location.replace(p.returnTo+'#'+h.toString());}}catch(e){const h=new URLSearchParams({google_token_hash:p.tokenHash,google_type:p.verifyType,return_to:p.returnTo});window.location.replace(p.returnTo+'#'+h.toString());}</script></body></html>`);
+      }
+
+      const hash = new URLSearchParams({
+        google_token_hash: tokenHash,
+        google_type: 'magiclink',
+        return_to: returnTo,
+      });
+      return res.redirect(`${returnTo}#${hash.toString()}`);
+    } catch (err: any) {
+      console.warn('Google OAuth callback error:', err?.message || err);
+      return renderOAuthErrorRedirect(res, 'Authentication failed. Please try again.', returnTo, mode);
+    }
+  }
+);
 
 // 0. Authenticated Deep Research endpoint (Gemini + DeepSeek + Platform Published Resources)
 app.post(
