@@ -178,6 +178,7 @@ export default function Layout() {
     try {
       sessionStorage.removeItem('gma_portal_active');
       sessionStorage.removeItem('intended_role');
+      window.dispatchEvent(new Event('gma_clerk_signout'));
       await logout();
     } catch (e) {
       console.warn('Logout error:', e);
@@ -470,7 +471,10 @@ export default function Layout() {
               onError={(msg) => setAuthError(msg)}
               onSuccess={() => setAuthError('')}
             />
-            <ClerkSignInCardActions />
+            <ClerkSignInCardActions
+              variant="dark"
+              onError={(msg) => setAuthError(msg)}
+            />
           </div>
 
           {/* Authenticaton Loading Overlay */}

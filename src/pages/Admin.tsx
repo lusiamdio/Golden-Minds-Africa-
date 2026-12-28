@@ -17,6 +17,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAdminState, Mentor, Publication, FellowContent, AuditLogItem } from '../contexts/AdminStateContext';
 import SecretariatCertificationsPanel from '../components/SecretariatCertificationsPanel';
 import GoogleSignInButton from '../components/GoogleSignInButton';
+import { ClerkSignInCardActions } from '../components/ClerkAuthControls';
 import {
   ALL_ROLE_OPTIONS,
   EXECUTIVE_STAFF_ROLES,
@@ -631,6 +632,10 @@ DIAGNOSIS RESULT: ${
               theme="outline"
               onError={(msg) => setAuthErrorAlert(msg)}
               onSuccess={() => setAuthErrorAlert('')}
+            />
+            <ClerkSignInCardActions
+              variant="light"
+              onError={(msg) => setAuthErrorAlert(msg)}
             />
           </div>
 

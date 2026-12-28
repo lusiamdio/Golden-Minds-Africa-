@@ -216,6 +216,225 @@ app.post(
   }
 );
 
+// Verify Svix / Standard Webhooks HMAC-SHA256 signature for Clerk webhook deliveries
+function verifyClerkWebhookSignature(
+  rawBody: Buffer,
+  headers: Request['headers'],
+  signingSecret: string
+): { valid: boolean; error?: string } {
+  const getHeader = (name: string) => {
+    const value = headers[name];
+    return typeof value === 'string' ? value.trim() : '';
+  };
+
+  const msgId = getHeader('svix-id') || getHeader('webhook-id');
+  const msgTimestamp = getHeader('svix-timestamp') || getHeader('webhook-timestamp');
+  const msgSignature = getHeader('svix-signature') || getHeader('webhook-signature');
+
+  if (!msgId || !msgTimestamp || !msgSignature) {
+    return { valid: false, error: 'Missing webhook signature headers.' };
+  }
+
+  if (!/^\d+$/.test(msgTimestamp)) {
+    return { valid: false, error: 'Invalid webhook timestamp.' };
+  }
+
+  const tsSeconds = Number(msgTimestamp);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(tsSeconds) || Math.abs(nowSeconds - tsSeconds) > 300) {
+    return { valid: false, error: 'Webhook timestamp outside tolerance window.' };
+  }
+
+  const secretBase64 = signingSecret.startsWith('whsec_')
+    ? signingSecret.slice('whsec_'.length)
+    : signingSecret;
+
+  let secretKey: Buffer;
+  try {
+    secretKey = Buffer.from(secretBase64, 'base64');
+  } catch {
+    return { valid: false, error: 'Invalid webhook signing secret format.' };
+  }
+  if (secretKey.length === 0) {
+    return { valid: false, error: 'Invalid webhook signing secret format.' };
+  }
+
+  const signedContent = `${msgId}.${msgTimestamp}.${rawBody.toString('utf8')}`;
+  const expectedSig = crypto
+    .createHmac('sha256', secretKey)
+    .update(signedContent)
+    .digest();
+
+  const signatureParts = msgSignature.split(/\s+/).filter(Boolean);
+  for (const part of signatureParts) {
+    const [version, candidateB64] = part.split(',', 2);
+    if (version !== 'v1' || !candidateB64) continue;
+    try {
+      const candidateSig = Buffer.from(candidateB64, 'base64');
+      if (
+        candidateSig.length === expectedSig.length &&
+        crypto.timingSafeEqual(candidateSig, expectedSig)
+      ) {
+        return { valid: true };
+      }
+    } catch {}
+  }
+
+  return { valid: false, error: 'Invalid webhook signature.' };
+}
+
+function isSafeHttpsUrl(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 2048) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+// Clerk Webhook (https://www.goldenmindsafrica.co.za/webhook) MUST receive raw unparsed JSON body before express.json()
+app.post(
+  ['/webhook', '/api/webhooks/clerk'],
+  express.raw({ type: ['application/json', 'application/*+json'], limit: '1mb' }),
+  async (req: Request, res: Response) => {
+    const signingSecret = (
+      process.env.CLERK_WEBHOOK_SIGNING_SECRET ||
+      process.env.CLERK_WEBHOOK_SECRET ||
+      ''
+    ).trim();
+
+    if (!signingSecret) {
+      return res.status(503).json({ error: 'Clerk webhook signing secret is not configured.' });
+    }
+
+    if (!Buffer.isBuffer(req.body)) {
+      return res.status(400).json({ error: 'Expected raw JSON payload for webhook verification.' });
+    }
+
+    const verification = verifyClerkWebhookSignature(req.body, req.headers, signingSecret);
+    if (!verification.valid) {
+      return res.status(400).json({ error: verification.error || 'Invalid webhook signature.' });
+    }
+
+    let event: any;
+    try {
+      event = JSON.parse(req.body.toString('utf8'));
+    } catch {
+      return res.status(400).json({ error: 'Invalid JSON webhook payload.' });
+    }
+
+    const eventType = typeof event?.type === 'string' ? event.type : '';
+    const data = event?.data && typeof event.data === 'object' ? event.data : null;
+    if (!eventType || !data) {
+      return res.status(400).json({ error: 'Malformed webhook event.' });
+    }
+
+    const serviceKey = (SUPABASE_SERVICE_ROLE_KEY_FOR_WEBHOOK || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    const supabaseUrl = (SUPABASE_URL_FOR_WEBHOOK || process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+
+    try {
+      if (eventType === 'user.created' || eventType === 'user.updated') {
+        const primaryEmailId = data.primary_email_address_id;
+        const emailEntry = Array.isArray(data.email_addresses)
+          ? data.email_addresses.find((e: any) => e?.id === primaryEmailId) || data.email_addresses[0]
+          : null;
+        const email = typeof emailEntry?.email_address === 'string'
+          ? emailEntry.email_address.trim().toLowerCase()
+          : '';
+        const externalId = typeof data.external_id === 'string' ? data.external_id.trim() : '';
+        const fullName = [data.first_name, data.last_name]
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .join(' ')
+          .trim()
+          .slice(0, 200);
+        const avatarUrl = isSafeHttpsUrl(data.image_url);
+
+        if (serviceKey && supabaseUrl) {
+          const adminHeaders = {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            'Content-Type': 'application/json',
+          };
+
+          let targetSupabaseId = '';
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(externalId)) {
+            const pRes = await fetch(
+              `${supabaseUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(externalId)}&select=id&limit=1`,
+              { headers: adminHeaders }
+            );
+            if (pRes.ok) {
+              const rows: any = await pRes.json().catch(() => []);
+              if (Array.isArray(rows) && rows[0]?.id) {
+                targetSupabaseId = String(rows[0].id);
+              }
+            }
+          }
+
+          if (!targetSupabaseId && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            const linkRes = await fetch(`${supabaseUrl}/auth/v1/admin/generate_link`, {
+              method: 'POST',
+              headers: adminHeaders,
+              body: JSON.stringify({
+                type: 'magiclink',
+                email,
+                data: {
+                  ...(fullName ? { full_name: fullName } : {}),
+                  ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
+                },
+              }),
+            });
+            if (linkRes.ok) {
+              const linkData: any = await linkRes.json().catch(() => null);
+              const candidateId = typeof linkData?.id === 'string'
+                ? linkData.id
+                : typeof linkData?.user?.id === 'string'
+                ? linkData.user.id
+                : '';
+              if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidateId)) {
+                targetSupabaseId = candidateId;
+              }
+            }
+          }
+
+          // Never overwrite role/scores from webhook payloads — only sync safe profile display fields
+          if (targetSupabaseId && (fullName || avatarUrl)) {
+            const patchBody: Record<string, string> = {};
+            if (fullName) patchBody.full_name = fullName;
+            if (avatarUrl) patchBody.avatar_url = avatarUrl;
+            const patchRes = await fetch(
+              `${supabaseUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(targetSupabaseId)}`,
+              {
+                method: 'PATCH',
+                headers: { ...adminHeaders, Prefer: 'return=minimal' },
+                body: JSON.stringify(patchBody),
+              }
+            );
+            if (!patchRes.ok) {
+              console.error(`Clerk webhook (${eventType}) profile sync returned HTTP ${patchRes.status}`);
+              return res.status(500).json({ error: 'Profile sync failed.' });
+            }
+          }
+        }
+
+        return res.json({ received: true, handled: true, type: eventType });
+      }
+
+      if (eventType === 'user.deleted') {
+        // Acknowledge deletion without destructively wiping fellowship records/history
+        return res.json({ received: true, handled: true, type: eventType });
+      }
+
+      return res.json({ received: true, handled: false, type: eventType });
+    } catch (err) {
+      console.error(`Clerk webhook (${eventType}) processing error:`, err);
+      return res.status(500).json({ error: 'Webhook processing failed.' });
+    }
+  }
+);
+
 // Strict JSON / form body limit to prevent oversized payload abuse
 app.use(express.json({ limit: '256kb' }));
 app.use(express.urlencoded({ extended: true, limit: '256kb' }));
@@ -675,10 +894,14 @@ app.get('/api/health', (_req, res) => {
     (process.env.CLERK_SECRET_KEY || '').trim() &&
     (process.env.VITE_CLERK_PUBLISHABLE_KEY || process.env.CLERK_PUBLISHABLE_KEY || '').trim()
   );
+  const clerkWebhookConfigured = Boolean(
+    (process.env.CLERK_WEBHOOK_SIGNING_SECRET || process.env.CLERK_WEBHOOK_SECRET || '').trim()
+  );
   res.json({
     status: 'ok',
     authConfigured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY) || clerkConfigured,
     clerkConfigured,
+    clerkWebhookConfigured,
     googleOAuthConfigured: googleCfg.configured,
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     deepseekConfigured: Boolean((process.env.DEEPSEEK_API_KEY || '').trim()),
