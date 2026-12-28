@@ -37,6 +37,7 @@ import { ThemeProvider } from './contexts/ThemeContext';
 
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/queryClient';
+import { ClerkAuthBridge } from './components/ClerkAuthControls';
 
 export default function App() {
   return (
@@ -44,6 +45,7 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
           <AuthProvider>
+            <ClerkAuthBridge />
             <AdminStateProvider>
               <Toaster position="top-right" richColors />
               <BrowserRouter>

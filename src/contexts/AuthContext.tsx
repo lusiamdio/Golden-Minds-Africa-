@@ -61,6 +61,19 @@ export interface UserProfile {
   onboardingCompleted?: boolean;
 }
 
+export interface ExternalSessionPayload {
+  accessToken: string;
+  profile: {
+    id: string;
+    email: string;
+    fullName: string;
+    avatarUrl: string;
+    role: string;
+    participationScore: number;
+    attendanceStreak: number;
+  };
+}
+
 interface AuthContextType {
   user: CustomUser | null;
   profile: UserProfile | null;
@@ -69,6 +82,8 @@ interface AuthContextType {
   updateProfile: (updatedData: Partial<UserProfile>) => Promise<boolean>;
   accessToken: string | null;
   setAccessToken: (token: string | null) => void;
+  applyExternalSession: (payload: ExternalSessionPayload) => void;
+  clearExternalSession: () => void;
   logout: () => Promise<void>;
   isSuperAdmin: boolean;
   isAdminStaff: boolean;
@@ -83,6 +98,8 @@ const AuthContext = createContext<AuthContextType>({
   updateProfile: async () => false,
   accessToken: null,
   setAccessToken: () => {},
+  applyExternalSession: () => {},
+  clearExternalSession: () => {},
   logout: async () => {},
   isSuperAdmin: false,
   isAdminStaff: false,
@@ -504,13 +521,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [fetchProfile]);
 
+  const applyExternalSession = useCallback((payload: ExternalSessionPayload) => {
+    const ext = payload.profile;
+    const normalized = normalizeRole(ext.role);
+    activeUserIdRef.current = ext.id;
+    setAccessToken(payload.accessToken);
+    setServerRole(normalized);
+    setUser({
+      id: ext.id,
+      email: ext.email,
+      displayName: ext.fullName,
+      photoURL: ext.avatarUrl,
+    });
+    const supplemental = getStoredSupplementalProfile(ext.id);
+    setProfile({
+      ...(supplemental || {}),
+      id: ext.id,
+      uid: ext.id,
+      name: ext.fullName || supplemental?.name || ext.email.split('@')[0] || 'Fellow',
+      email: ext.email,
+      role: normalized,
+      avatar: ext.avatarUrl || supplemental?.avatar || '',
+      participation_score: ext.participationScore,
+      attendance_streak: ext.attendanceStreak,
+      onboardingCompleted: supplemental?.onboardingCompleted ?? true,
+    });
+    setLoading(false);
+  }, [getStoredSupplementalProfile]);
+
+  const clearExternalSession = useCallback(() => {
+    activeUserIdRef.current = null;
+    setUser(null);
+    setProfile(null);
+    setServerRole(null);
+    setAccessToken(null);
+    setLoading(false);
+  }, []);
+
   const refreshProfile = async () => {
     if (user) {
       await fetchProfile(user);
     }
   };
 
-  // Strictly derived from an active Supabase session and server-returned profiles.role
+  // Strictly derived from an active verified session and server-returned profiles.role
   const userRole: PlatformRole = user && accessToken ? normalizeRole(serverRole) : 'fellow';
   const isSuperAdmin = Boolean(user && accessToken && hasFullAdminAccess(serverRole));
   const isAdminStaff = Boolean(user && accessToken && hasAdminConsoleAccess(serverRole));
@@ -525,6 +579,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateProfile,
         accessToken,
         setAccessToken,
+        applyExternalSession,
+        clearExternalSession,
         logout,
         isSuperAdmin,
         isAdminStaff,

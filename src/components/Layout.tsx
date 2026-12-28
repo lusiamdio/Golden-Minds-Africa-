@@ -16,6 +16,7 @@ import OnboardingTour, { startTour } from './OnboardingTour';
 import SecretariatDesks from './SecretariatDesks';
 import { getRoleLabel } from '../lib/adminRoles';
 import GoogleSignInButton from './GoogleSignInButton';
+import { ClerkHeaderControl, ClerkSignInCardActions } from './ClerkAuthControls';
 
 const AFRICAN_QUOTES = [
   { text: "It always seems impossible until it's done.", author: "Nelson Mandela" },
@@ -469,6 +470,7 @@ export default function Layout() {
               onError={(msg) => setAuthError(msg)}
               onSuccess={() => setAuthError('')}
             />
+            <ClerkSignInCardActions />
           </div>
 
           {/* Authenticaton Loading Overlay */}
@@ -825,6 +827,8 @@ export default function Layout() {
               <SettingsIcon className="w-4 h-4 shrink-0" />
               <span className="hidden lg:inline">Settings</span>
             </button>
+
+            <ClerkHeaderControl />
 
             {/* Sign Out Button in Header */}
             <button

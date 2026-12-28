@@ -10,6 +10,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import Stripe from 'stripe';
 import helmet from 'helmet';
+import { verifyToken as verifyClerkJwt } from '@clerk/express';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,12 +37,12 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://accounts.google.com'],
+        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://accounts.google.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com', 'https://challenges.cloudflare.com'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://accounts.google.com'],
         fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
-        imgSrc: ["'self'", 'data:', 'blob:', 'https://*.supabase.co', 'https://ui-avatars.com', 'https://images.unsplash.com', 'https://*.ytimg.com', 'https://i.ytimg.com', 'https://lh3.googleusercontent.com'],
-        connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://api.stripe.com', 'https://api.deepseek.com', 'https://cdn.jsdelivr.net', 'https://accounts.google.com', 'https://oauth2.googleapis.com', 'wss:', 'ws:'],
-        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com', 'https://checkout.stripe.com', 'https://accounts.google.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://*.supabase.co', 'https://ui-avatars.com', 'https://images.unsplash.com', 'https://*.ytimg.com', 'https://i.ytimg.com', 'https://lh3.googleusercontent.com', 'https://img.clerk.com'],
+        connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://api.stripe.com', 'https://api.deepseek.com', 'https://cdn.jsdelivr.net', 'https://accounts.google.com', 'https://oauth2.googleapis.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com', 'https://api.clerk.com', 'wss:', 'ws:'],
+        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com', 'https://checkout.stripe.com', 'https://accounts.google.com', 'https://challenges.cloudflare.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com'],
         frameAncestors: frameAncestorsList,
         mediaSrc: ["'self'", 'blob:', 'data:'],
         objectSrc: ["'none'"],
@@ -280,16 +281,110 @@ function parseGeminiError(err: any): { status: number; message: string; isAuthOr
   return { status: status >= 400 && status < 600 ? status : 500, message, isAuthOrBilling };
 }
 
-// Verify Supabase JWT strictly against Supabase Auth server
+async function resolveOrCreateSupabaseProfileForClerk(clerkSub: string, secretKey: string): Promise<{ id: string; email?: string; profile?: any } | null> {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !clerkSub) return null;
+  try {
+    // Fetch verified Clerk user metadata strictly from Clerk Backend API
+    const clerkRes = await fetch(`https://api.clerk.com/v1/users/${encodeURIComponent(clerkSub)}`, {
+      headers: { Authorization: `Bearer ${secretKey}` },
+    });
+    if (!clerkRes.ok) return null;
+    const clerkUser: any = await clerkRes.json();
+    const primaryEmailId = clerkUser?.primary_email_address_id;
+    const emailObj = Array.isArray(clerkUser?.email_addresses)
+      ? clerkUser.email_addresses.find((e: any) => e?.id === primaryEmailId) || clerkUser.email_addresses[0]
+      : null;
+    const email = typeof emailObj?.email_address === 'string' ? emailObj.email_address.trim().toLowerCase() : '';
+    const externalId = typeof clerkUser?.external_id === 'string' ? clerkUser.external_id.trim() : '';
+    const fullName = [clerkUser?.first_name, clerkUser?.last_name].filter(Boolean).join(' ').trim();
+    const avatarUrl = typeof clerkUser?.image_url === 'string' ? clerkUser.image_url.trim() : '';
+
+    // 1. Prefer stable Supabase UUID preserved in Clerk external_id
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(externalId)) {
+      const pRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(externalId)}&select=id,full_name,avatar_url,role,participation_score,attendance_streak&limit=1`,
+        { headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}` } }
+      );
+      if (pRes.ok) {
+        const rows: any = await pRes.json();
+        if (Array.isArray(rows) && rows[0]?.id) {
+          return { id: String(rows[0].id), email, profile: { ...rows[0], email } };
+        }
+      }
+    }
+
+    // 2. Match existing Supabase Auth user by verified email (preserves roles & history)
+    if (email) {
+      const linkRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: 'magiclink',
+          email,
+          data: {
+            ...(fullName ? { full_name: fullName } : {}),
+            ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
+          },
+        }),
+      });
+      if (linkRes.ok) {
+        const linkData: any = await linkRes.json();
+        const supaId = typeof linkData?.id === 'string' ? linkData.id : typeof linkData?.user?.id === 'string' ? linkData.user.id : '';
+        if (supaId) {
+          const pRes = await fetch(
+            `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(supaId)}&select=id,full_name,avatar_url,role,participation_score,attendance_streak&limit=1`,
+            { headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}` } }
+          );
+          const rows: any = pRes.ok ? await pRes.json().catch(() => []) : [];
+          const profile = Array.isArray(rows) && rows[0]?.id
+            ? { ...rows[0], email }
+            : { id: supaId, full_name: fullName, avatar_url: avatarUrl, role: 'fellow', participation_score: 0, attendance_streak: 0, email };
+          return { id: supaId, email, profile };
+        }
+      }
+    }
+    return null;
+  } catch (err) {
+    console.warn('Clerk-to-Supabase profile resolution error:', err);
+    return null;
+  }
+}
+
+async function verifyClerkTokenIfConfigured(token: string): Promise<VerifiedAuthUser | null> {
+  const clerkSecret = (process.env.CLERK_SECRET_KEY || '').trim();
+  if (!clerkSecret || !token) return null;
+  try {
+    const claims: any = await verifyClerkJwt(token, { secretKey: clerkSecret });
+    if (!claims?.sub) return null;
+    const resolved = await resolveOrCreateSupabaseProfileForClerk(String(claims.sub), clerkSecret);
+    if (!resolved) return null;
+    return { id: resolved.id, email: resolved.email, token };
+  } catch {
+    return null;
+  }
+}
+
+// Verify Supabase JWT (or Clerk session token when CLERK_SECRET_KEY is configured)
 async function verifySupabaseToken(token: string): Promise<{ user: VerifiedAuthUser | null; status: number; error?: string }> {
   if (!token) {
     return { user: null, status: 401, error: 'Authentication required. Please sign in.' };
   }
+
+  // Try Clerk verification first when CLERK_SECRET_KEY is configured
+  const clerkUser = await verifyClerkTokenIfConfigured(token);
+  if (clerkUser) {
+    return { user: clerkUser, status: 200 };
+  }
+
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
     return {
       user: null,
       status: 503,
-      error: 'Server authentication is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY.',
+      error: 'Server authentication is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY (or CLERK_SECRET_KEY).',
     };
   }
 
@@ -543,14 +638,46 @@ function getGoogleOAuthConfig() {
 // Health check endpoint (minimal metadata only)
 app.get('/api/health', (_req, res) => {
   const googleCfg = getGoogleOAuthConfig();
+  const clerkConfigured = Boolean(
+    (process.env.CLERK_SECRET_KEY || '').trim() &&
+    (process.env.VITE_CLERK_PUBLISHABLE_KEY || process.env.CLERK_PUBLISHABLE_KEY || '').trim()
+  );
   res.json({
     status: 'ok',
-    authConfigured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY),
+    authConfigured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY) || clerkConfigured,
+    clerkConfigured,
     googleOAuthConfigured: googleCfg.configured,
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     deepseekConfigured: Boolean((process.env.DEEPSEEK_API_KEY || '').trim()),
     stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
   });
+});
+
+// Returns the authenticated Clerk user's matched Supabase profile (never elevates roles)
+app.get('/api/auth/clerk/profile', async (req: Request, res: Response) => {
+  const clerkSecret = (process.env.CLERK_SECRET_KEY || '').trim();
+  if (!clerkSecret) {
+    return res.status(503).json({ error: 'Clerk authentication is not configured on the server.' });
+  }
+  const authHeader = req.headers.authorization || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = match ? match[1].trim() : '';
+  if (!token) {
+    return res.status(401).json({ error: 'Missing session token.' });
+  }
+  try {
+    const claims: any = await verifyClerkJwt(token, { secretKey: clerkSecret });
+    if (!claims?.sub) {
+      return res.status(401).json({ error: 'Invalid session token.' });
+    }
+    const resolved = await resolveOrCreateSupabaseProfileForClerk(String(claims.sub), clerkSecret);
+    if (!resolved?.profile) {
+      return res.status(502).json({ error: 'Unable to load platform profile.' });
+    }
+    return res.json({ profile: resolved.profile });
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired Clerk session token.' });
+  }
 });
 
 interface PendingOAuthState {
