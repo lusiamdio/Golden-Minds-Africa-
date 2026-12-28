@@ -31,18 +31,51 @@ const frameAncestorsList =
     ? envFrameAncestors
     : ["'self'", 'https://aistudio.google.com', 'https://*.google.com', 'https://*.googleusercontent.com', 'https://*.run.app'];
 
-// Security headers with CSP tailored for Supabase, YouTube embeds, avatars, Google Fonts, and preview framing
+// Derive Clerk Frontend API origin(s) for CSP so custom production domains (e.g. pk_live_*) load cleanly
+function getClerkFrontendOrigins(): string[] {
+  const origins = new Set<string>(['https://clerk.goldenmindsafrica.co.za']);
+  const isSafeHost = (host: string) =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(host);
+
+  const pubKey = (process.env.VITE_CLERK_PUBLISHABLE_KEY || process.env.CLERK_PUBLISHABLE_KEY || '').trim();
+  const match = pubKey.match(/^pk_(?:live|test)_([A-Za-z0-9+/=_-]+)$/);
+  if (match) {
+    try {
+      const normalized = match[1].replace(/-/g, '+').replace(/_/g, '/');
+      const decoded = Buffer.from(normalized, 'base64').toString('utf8').replace(/\$$/, '').trim().toLowerCase();
+      if (isSafeHost(decoded)) {
+        origins.add(`https://${decoded}`);
+      }
+    } catch {}
+  }
+
+  const explicitApi = (process.env.CLERK_FRONTEND_API || '').trim();
+  if (explicitApi) {
+    try {
+      const parsed = new URL(explicitApi.startsWith('http') ? explicitApi : `https://${explicitApi}`);
+      if (parsed.protocol === 'https:' && isSafeHost(parsed.hostname)) {
+        origins.add(`https://${parsed.hostname}`);
+      }
+    } catch {}
+  }
+
+  return Array.from(origins);
+}
+const clerkCustomOrigins = getClerkFrontendOrigins();
+
+// Security headers with CSP tailored for Supabase, Clerk (default + custom domain), YouTube embeds, avatars, Google Fonts, and preview framing
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://accounts.google.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com', 'https://challenges.cloudflare.com'],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://accounts.google.com'],
+        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://accounts.google.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com', ...clerkCustomOrigins, 'https://challenges.cloudflare.com'],
+        workerSrc: ["'self'", 'blob:'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://accounts.google.com', ...clerkCustomOrigins],
         fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
-        imgSrc: ["'self'", 'data:', 'blob:', 'https://*.supabase.co', 'https://ui-avatars.com', 'https://images.unsplash.com', 'https://*.ytimg.com', 'https://i.ytimg.com', 'https://lh3.googleusercontent.com', 'https://img.clerk.com'],
-        connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://api.stripe.com', 'https://api.deepseek.com', 'https://cdn.jsdelivr.net', 'https://accounts.google.com', 'https://oauth2.googleapis.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com', 'https://api.clerk.com', 'wss:', 'ws:'],
-        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com', 'https://checkout.stripe.com', 'https://accounts.google.com', 'https://challenges.cloudflare.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://*.supabase.co', 'https://ui-avatars.com', 'https://images.unsplash.com', 'https://*.ytimg.com', 'https://i.ytimg.com', 'https://lh3.googleusercontent.com', 'https://img.clerk.com', ...clerkCustomOrigins],
+        connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'https://api.stripe.com', 'https://api.deepseek.com', 'https://cdn.jsdelivr.net', 'https://accounts.google.com', 'https://oauth2.googleapis.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com', 'https://api.clerk.com', 'https://clerk-telemetry.com', ...clerkCustomOrigins, 'wss:', 'ws:'],
+        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com', 'https://checkout.stripe.com', 'https://accounts.google.com', 'https://challenges.cloudflare.com', 'https://*.clerk.accounts.dev', 'https://*.clerk.com', ...clerkCustomOrigins],
         frameAncestors: frameAncestorsList,
         mediaSrc: ["'self'", 'blob:', 'data:'],
         objectSrc: ["'none'"],
