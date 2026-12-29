@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, formatAuthError } from '../lib/supabase';
 import { LayoutDashboard, CalendarCheck, BookOpen, MessageSquare, Users, Mic, ShieldAlert, LogOut, X, Loader2, Image as ImageIcon, ArrowLeft, Calendar, FileText, Video, Globe, Briefcase, Cpu, Award, ShieldCheck, Database, Compass, FolderOpen, UserPlus, Mail, Lock, User, Menu, Eye, EyeOff, Diamond, Star, GraduationCap, Map, Crown, Sun, Moon, Search, PlayCircle, HeartHandshake, PanelLeftClose, PanelLeftOpen, Settings as SettingsIcon } from 'lucide-react';
 import QuickAIHelper from './QuickAIHelper';
 import googleBigBg from '../assets/images/african_governance_bg_1781130107908.png';
@@ -16,7 +16,6 @@ import OnboardingTour, { startTour } from './OnboardingTour';
 import SecretariatDesks from './SecretariatDesks';
 import { getRoleLabel } from '../lib/adminRoles';
 import GoogleSignInButton from './GoogleSignInButton';
-import { ClerkHeaderControl, ClerkSignInCardActions } from './ClerkAuthControls';
 
 const AFRICAN_QUOTES = [
   { text: "It always seems impossible until it's done.", author: "Nelson Mandela" },
@@ -127,10 +126,16 @@ export default function Layout() {
     e.preventDefault();
     if (isLoggingIn) return;
     
+    const normalizedEmail = email.trim();
     // Basic client-side email validation
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
+    if (!emailRegex.test(normalizedEmail)) {
       setAuthError('Please enter a valid email address.');
+      return;
+    }
+
+    if (!isSupabaseConfigured) {
+      setAuthError(formatAuthError(null));
       return;
     }
 
@@ -141,32 +146,32 @@ export default function Layout() {
     // Safety timeout: never hang the login screen more than 7s
     const loginSafetyTimer = setTimeout(() => {
       setIsLoggingIn(false);
-      setAuthError('Authentication took longer than expected. Please retry or continue as guest.');
+      setAuthError('Authentication took longer than expected. Please retry or check your connection.');
     }, 7000);
 
     try {
       if (authMode === 'signup') {
-        const { data, error } = await supabase.auth.signUp({
-          email,
+        const { error } = await supabase.auth.signUp({
+          email: normalizedEmail,
           password,
           options: {
             data: {
-              full_name: name
+              full_name: name.trim()
             }
           }
         });
         if (error) throw error;
         setAuthSuccess('Registration successful! Check your inbox for a verification email or you are logged in.');
       } else {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
+        const { error } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
           password
         });
         if (error) throw error;
       }
     } catch (error: any) {
-      let errorMessage = error?.message || 'Unknown error';
-      console.error("Auth failed:", errorMessage, error);
+      const errorMessage = formatAuthError(error);
+      console.error("Auth failed:", error?.message || errorMessage, error);
       setAuthError(errorMessage);
     } finally {
       clearTimeout(loginSafetyTimer);
@@ -178,7 +183,6 @@ export default function Layout() {
     try {
       sessionStorage.removeItem('gma_portal_active');
       sessionStorage.removeItem('intended_role');
-      window.dispatchEvent(new Event('gma_clerk_signout'));
       await logout();
     } catch (e) {
       console.warn('Logout error:', e);
@@ -470,10 +474,6 @@ export default function Layout() {
               theme="outline"
               onError={(msg) => setAuthError(msg)}
               onSuccess={() => setAuthError('')}
-            />
-            <ClerkSignInCardActions
-              variant="dark"
-              onError={(msg) => setAuthError(msg)}
             />
           </div>
 
@@ -831,8 +831,6 @@ export default function Layout() {
               <SettingsIcon className="w-4 h-4 shrink-0" />
               <span className="hidden lg:inline">Settings</span>
             </button>
-
-            <ClerkHeaderControl />
 
             {/* Sign Out Button in Header */}
             <button

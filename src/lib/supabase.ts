@@ -1,13 +1,17 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const cleanEnv = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().replace(/^['"]|['"]$/g, '').trim() : '';
+
+const rawSupabaseUrl = cleanEnv(import.meta.env.VITE_SUPABASE_URL).replace(/\/+$/, '');
+const supabaseUrl = /^https?:\/\//i.test(rawSupabaseUrl) ? rawSupabaseUrl : '';
+const supabaseAnonKey = cleanEnv(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
 if (!isSupabaseConfigured) {
   console.warn(
-    'Supabase environment variables (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) are not configured. Set them in your environment.'
+    'Supabase environment variables (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) are missing or invalid. Set them in your hosting environment and redeploy.'
   );
 }
 
@@ -16,6 +20,22 @@ export const supabase = createClient(
   isSupabaseConfigured ? supabaseUrl : 'https://unconfigured.supabase.invalid',
   isSupabaseConfigured ? supabaseAnonKey : 'unconfigured-anon-key'
 );
+
+export function formatAuthError(error: unknown): string {
+  if (!isSupabaseConfigured) {
+    return 'Sign-in is not configured on this deployment. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your hosting environment variables and redeploy.';
+  }
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof (error as any)?.message === 'string'
+      ? (error as any).message
+      : '';
+  if (/failed to fetch|networkerror|load failed|fetch failed/i.test(message)) {
+    return 'Unable to reach the authentication server. Check that VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are set correctly (no quotes or typos), your Supabase project is active, and no extension is blocking requests.';
+  }
+  return message || 'Authentication failed. Please try again.';
+}
 
 export interface NewsletterResult {
   success: boolean;

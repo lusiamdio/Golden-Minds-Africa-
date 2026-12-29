@@ -11,13 +11,12 @@ import {
   Crown, Edit2, CheckSquare, EyeOff as EyeOffIcon, AlertCircle, Share2, Globe
 } from 'lucide-react';
 import { ai } from '../lib/gemini';
-import { supabase } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, formatAuthError } from '../lib/supabase';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
 import { useAdminState, Mentor, Publication, FellowContent, AuditLogItem } from '../contexts/AdminStateContext';
 import SecretariatCertificationsPanel from '../components/SecretariatCertificationsPanel';
 import GoogleSignInButton from '../components/GoogleSignInButton';
-import { ClerkSignInCardActions } from '../components/ClerkAuthControls';
 import {
   ALL_ROLE_OPTIONS,
   EXECUTIVE_STAFF_ROLES,
@@ -104,6 +103,10 @@ export default function Admin() {
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthErrorAlert('');
+    if (!isSupabaseConfigured) {
+      setAuthErrorAlert(formatAuthError(null));
+      return;
+    }
     setIsSubmitting(true);
 
     try {
@@ -112,7 +115,7 @@ export default function Admin() {
         password: loginPassword,
       });
       if (error || !data.user) {
-        setAuthErrorAlert(error?.message || 'Invalid credentials. Access denied.');
+        setAuthErrorAlert(error ? formatAuthError(error) : 'Invalid credentials. Access denied.');
         toast.error('Sign-in failed. Please check your credentials.');
         return;
       }
@@ -632,10 +635,6 @@ DIAGNOSIS RESULT: ${
               theme="outline"
               onError={(msg) => setAuthErrorAlert(msg)}
               onSuccess={() => setAuthErrorAlert('')}
-            />
-            <ClerkSignInCardActions
-              variant="light"
-              onError={(msg) => setAuthErrorAlert(msg)}
             />
           </div>
 
