@@ -27,13 +27,16 @@ import {
   Sprout,
   Rocket,
   Crown,
-  MessageSquare
+  MessageSquare,
+  Lock,
+  AlertCircle
 } from 'lucide-react';
 import { ai } from '../lib/gemini';
 import { useAuth } from '../contexts/AuthContext';
 import { AFRICAN_COUNTRIES } from '../data/africanCountries';
 import { PRESET_AVATARS, PRESET_COVERS, compressImageFile } from '../lib/imageUtils';
 import { toast } from 'sonner';
+import onboardingLogo from '../assets/images/32112_547f1aebf3a10e8549108eedede2a03a-2026_09_06, 00_55_09.png';
 
 const STRATEGIC_PILLARS = [
   { id: 'geopolitics', label: 'Geopolitics & Multilateral Diplomacy', icon: Landmark, desc: 'Sovereignty, border security, regional pacts & AU Agenda 2063' },
@@ -70,26 +73,27 @@ const LEADERSHIP_TIERS = [
 
 export default function Onboarding() {
   const navigate = useNavigate();
-  const { profile, updateProfile } = useAuth();
+  const { user, profile, loading, updateProfile } = useAuth();
   const [step, setStep] = useState(0);
   const [direction, setDirection] = useState(1);
   const [isSaving, setIsSaving] = useState(false);
+  const [charterAcknowledged, setCharterAcknowledged] = useState(false);
 
-  // Form State initialized from current profile or sensible defaults
+  // Form State initialized from real user profile only (no fake pre-filled defaults)
   const [formData, setFormData] = useState({
     name: profile?.name || '',
-    headline: profile?.headline || 'Public Policy Fellow | Pan-African Energy Reform & Trade Diplomacy',
-    country: profile?.country || 'Rwanda',
-    city: profile?.city || 'Kigali',
-    organization: profile?.organization || 'Golden Minds Africa Fellowship',
+    headline: profile?.headline || '',
+    country: profile?.country || '',
+    city: profile?.city || '',
+    organization: profile?.organization || '',
     cohort: profile?.cohort || 'Cohort 4 - 2026/2027',
-    phone: profile?.phone || '+250 788 123 456',
-    avatar: profile?.avatar || PRESET_AVATARS[0].url,
-    coverImage: profile?.coverImage || PRESET_COVERS[0].url,
-    focusAreas: profile?.focusAreas || ['Geopolitics & Multilateral Diplomacy', 'AfCFTA Intra-African Trade & Finance'],
-    leadershipTrack: profile?.leadershipTrack || 'Strategic Practitioner',
-    bio: profile?.bio || 'Dedicated to advancing continental integration, ethical public governance, and economic empowerment across Africa through the Golden Minds Africa Fellowship.',
-    skills: profile?.skills || 'Policy Formulation, Multilateral Diplomacy, AfCFTA Strategy, Public Speaking, Strategic Foresight'
+    phone: profile?.phone || '',
+    avatar: profile?.avatar || '',
+    coverImage: profile?.coverImage || '',
+    focusAreas: Array.isArray(profile?.focusAreas) ? profile.focusAreas : [] as string[],
+    leadershipTrack: profile?.leadershipTrack || '',
+    bio: profile?.bio || '',
+    skills: profile?.skills || ''
   });
 
   const [customSkillInput, setCustomSkillInput] = useState('');
@@ -107,30 +111,96 @@ export default function Onboarding() {
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
 
-  // Keep local formData in sync if profile loads later
+  // Require an authenticated session to complete onboarding
+  useEffect(() => {
+    if (!loading && !user) {
+      sessionStorage.setItem('gma_portal_active', 'true');
+      navigate('/', { replace: true });
+    }
+  }, [loading, user, navigate]);
+
+  // Keep local formData in sync if profile loads later (only filling still-empty fields)
   useEffect(() => {
     if (profile) {
       setFormData(prev => ({
         ...prev,
         name: prev.name || profile.name || '',
         headline: prev.headline || profile.headline || '',
-        country: prev.country || profile.country || 'Rwanda',
-        city: prev.city || profile.city || 'Kigali',
-        organization: prev.organization || profile.organization || 'Golden Minds Africa Fellowship',
-        avatar: prev.avatar || profile.avatar || PRESET_AVATARS[0].url,
-        coverImage: prev.coverImage || profile.coverImage || PRESET_COVERS[0].url,
+        country: prev.country || profile.country || '',
+        city: prev.city || profile.city || '',
+        organization: prev.organization || profile.organization || '',
+        phone: prev.phone || profile.phone || '',
+        avatar: prev.avatar || profile.avatar || '',
+        coverImage: prev.coverImage || profile.coverImage || '',
+        focusAreas: prev.focusAreas.length > 0 ? prev.focusAreas : (Array.isArray(profile.focusAreas) ? profile.focusAreas : []),
+        leadershipTrack: prev.leadershipTrack || profile.leadershipTrack || '',
         bio: prev.bio || profile.bio || '',
         skills: prev.skills || profile.skills || ''
       }));
     }
   }, [profile]);
 
-  // Real-time auto-saving helper
+  const parsedSkills = formData.skills
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // Strict per-step validation rules (user cannot skip any incomplete step)
+  const getStepMissingReason = (targetStep: number): string | null => {
+    switch (targetStep) {
+      case 0:
+        return charterAcknowledged
+          ? null
+          : 'Please acknowledge the Institutional Charter to proceed.';
+      case 1:
+        if (formData.name.trim().length < 2) return 'Enter your full legal or diplomatic name (at least 2 characters).';
+        if (formData.headline.trim().length < 5) return 'Enter a professional headline (at least 5 characters).';
+        if (!formData.country.trim()) return 'Select your country of representation.';
+        if (!formData.city.trim()) return 'Enter your city or base location.';
+        if (!formData.organization.trim()) return 'Enter your current organization or university.';
+        return null;
+      case 2:
+        if (!formData.avatar.trim()) return 'Upload or select a profile photo.';
+        if (!formData.coverImage.trim()) return 'Upload or select a profile cover banner.';
+        return null;
+      case 3:
+        if (formData.focusAreas.length === 0) return 'Select at least 1 strategic focus pillar (up to 3).';
+        if (parsedSkills.length === 0) return 'Enter at least 1 diplomatic or technical skill.';
+        return null;
+      case 4:
+        if (!formData.leadershipTrack.trim()) return 'Select your leadership track tier.';
+        if (formData.bio.trim().length < 30) {
+          const remaining = 30 - formData.bio.trim().length;
+          return `Write your institutional biography (${remaining} more character${remaining === 1 ? '' : 's'} needed).`;
+        }
+        return null;
+      case 5:
+        if (!commitments.charter || !commitments.attendance || !commitments.integrity) {
+          return 'Affirm all 3 leadership oath commitments to finalize your accreditation.';
+        }
+        return null;
+      default:
+        return null;
+    }
+  };
+
+  const isStepValid = (targetStep: number): boolean => getStepMissingReason(targetStep) === null;
+
+  // Earliest step that is not yet complete (determines how far forward the user may navigate)
+  const firstIncompleteStep = (() => {
+    for (let i = 0; i <= 5; i++) {
+      if (!isStepValid(i)) return i;
+    }
+    return 5;
+  })();
+
+  const currentStepError = getStepMissingReason(step);
+
+  // Real-time auto-saving helper (never marks onboardingCompleted until final submission)
   const handleDataChange = (updates: Partial<typeof formData>) => {
     const nextData = { ...formData, ...updates };
     setFormData(nextData);
 
-    // Save in real time across the platform
     updateProfile({
       name: nextData.name,
       headline: nextData.headline,
@@ -148,9 +218,34 @@ export default function Onboarding() {
     });
   };
 
-  const nextStep = () => {
+  const goToStep = (targetIdx: number) => {
+    if (targetIdx <= step) {
+      setDirection(-1);
+      setStep(Math.max(targetIdx, 0));
+      return;
+    }
+    // Block jumping ahead if any previous step is still incomplete
+    for (let i = 0; i < targetIdx; i++) {
+      const reason = getStepMissingReason(i);
+      if (reason) {
+        toast.warning(`Complete Step ${i + 1} first`, { description: reason });
+        setDirection(i > step ? 1 : -1);
+        setStep(i);
+        return;
+      }
+    }
     setDirection(1);
-    setStep(prev => Math.min(prev + 1, 6));
+    setStep(Math.min(targetIdx, 5));
+  };
+
+  const nextStep = () => {
+    const reason = getStepMissingReason(step);
+    if (reason) {
+      toast.warning(`Please complete Step ${step + 1} before continuing`, { description: reason });
+      return;
+    }
+    setDirection(1);
+    setStep(prev => Math.min(prev + 1, 5));
   };
 
   const prevStep = () => {
@@ -207,35 +302,47 @@ export default function Onboarding() {
     }
   };
 
-  // Complete Onboarding & Save
+  // Complete Onboarding & Save (only after verifying all 6 steps are complete)
   const completeOnboarding = async () => {
+    for (let i = 0; i <= 5; i++) {
+      const reason = getStepMissingReason(i);
+      if (reason) {
+        toast.warning(`Please complete Step ${i + 1} first`, { description: reason });
+        setDirection(i > step ? 1 : -1);
+        setStep(i);
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
+      sessionStorage.removeItem('gma_viewing_website');
+      sessionStorage.setItem('gma_portal_active', 'true');
       localStorage.setItem('onboardingComplete', 'true');
       await updateProfile({
-        name: formData.name || 'Fellow',
-        headline: formData.headline,
-        country: formData.country,
-        city: formData.city,
-        organization: formData.organization,
+        name: formData.name.trim(),
+        headline: formData.headline.trim(),
+        country: formData.country.trim(),
+        city: formData.city.trim(),
+        organization: formData.organization.trim(),
         cohort: formData.cohort,
-        phone: formData.phone,
+        phone: formData.phone.trim(),
         avatar: formData.avatar,
         coverImage: formData.coverImage,
         focusAreas: formData.focusAreas,
         leadershipTrack: formData.leadershipTrack,
-        bio: formData.bio,
-        skills: formData.skills,
+        bio: formData.bio.trim(),
+        skills: formData.skills.trim(),
         onboardingCompleted: true
       });
 
       toast.success('Onboarding completed! Welcome to Golden Minds Africa Fellowship.', {
         description: 'Your verified LinkedIn-style profile is now live.'
       });
-      navigate('/profile');
+      navigate('/profile', { replace: true });
     } catch (err) {
       console.error(err);
-      navigate('/profile');
+      toast.error('Could not save your onboarding profile. Please try again.');
     } finally {
       setIsSaving(false);
     }
@@ -269,6 +376,20 @@ export default function Onboarding() {
     { title: 'Oath & Launch', num: '06' }
   ];
 
+  if (loading || !user) {
+    return (
+      <div className="min-h-screen bg-[#080d0a] text-white flex flex-col items-center justify-center p-6">
+        <img
+          src={onboardingLogo}
+          alt="Golden Minds Africa Logo"
+          className="w-16 h-16 object-contain mb-4 rounded-xl"
+        />
+        <RefreshCw className="w-6 h-6 text-[#d4af37] animate-spin mb-2" />
+        <p className="text-xs text-gray-400 font-mono">Loading fellowship onboarding...</p>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#080d0a] text-white flex flex-col font-sans selection:bg-[#d4af37]/30 selection:text-[#d4af37]">
       {/* Background Subtle Watermark */}
@@ -283,11 +404,15 @@ export default function Onboarding() {
       {/* Top Institutional Header */}
       <header className="relative z-20 border-b border-[#1b2f24] bg-[#080d0a]/90 backdrop-blur-md px-4 sm:px-8 py-3.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#d4af37] to-amber-700 flex items-center justify-center shadow-[0_0_15px_rgba(212,175,55,0.3)]">
-            <Globe className="w-5 h-5 text-[#080d0a]" />
+          <div className="w-11 h-11 rounded-xl bg-[#0d1612] border border-[#d4af37]/40 p-1 flex items-center justify-center shadow-[0_0_18px_rgba(212,175,55,0.28)] shrink-0 overflow-hidden">
+            <img
+              src={onboardingLogo}
+              alt="Golden Minds Africa"
+              className="w-full h-full object-contain"
+            />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="font-serif font-bold text-base tracking-wide text-white">GOLDEN MINDS AFRICA</span>
               <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-[#d4af37]/15 text-[#d4af37] border border-[#d4af37]/30">
                 FELLOWSHIP ACCREDITATION
@@ -305,6 +430,7 @@ export default function Onboarding() {
 
           <button
             onClick={() => {
+              sessionStorage.setItem('gma_viewing_website', 'true');
               sessionStorage.removeItem('gma_portal_active');
               navigate('/', { replace: true });
             }}
@@ -319,36 +445,45 @@ export default function Onboarding() {
       {/* Institutional Stepper Indicator */}
       <div className="relative z-10 border-b border-[#16271e] bg-[#0c1611]/80 px-4 sm:px-8 py-2.5 overflow-x-auto scrollbar-none">
         <div className="max-w-6xl mx-auto flex items-center justify-between min-w-[620px]">
-          {STEPS_NAV.map((s, idx) => (
-            <div 
-              key={idx}
-              onClick={() => {
-                setDirection(idx > step ? 1 : -1);
-                setStep(idx);
-              }}
-              className={`flex items-center gap-2.5 cursor-pointer group transition-all ${
-                step === idx 
-                  ? 'text-[#d4af37] font-semibold' 
-                  : step > idx 
-                  ? 'text-emerald-400' 
-                  : 'text-gray-500 hover:text-gray-300'
-              }`}
-            >
-              <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-mono border transition-all ${
-                step === idx
-                  ? 'border-[#d4af37] bg-[#d4af37]/20 text-[#d4af37] shadow-[0_0_10px_rgba(212,175,55,0.4)]'
-                  : step > idx
-                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400'
-                  : 'border-gray-700 bg-gray-900/60 text-gray-500 group-hover:border-gray-500'
-              }`}>
-                {step > idx ? <Check className="w-3.5 h-3.5" /> : idx + 1}
-              </div>
-              <span className="text-xs whitespace-nowrap">{s.title}</span>
-              {idx < STEPS_NAV.length - 1 && (
-                <div className="w-8 h-[1px] bg-gray-800 mx-1 hidden lg:block" />
-              )}
-            </div>
-          ))}
+          {STEPS_NAV.map((s, idx) => {
+            const isCompleted = isStepValid(idx) && idx < firstIncompleteStep;
+            const isLocked = idx > firstIncompleteStep;
+            const isCurrent = step === idx;
+            return (
+              <button
+                key={idx}
+                type="button"
+                data-testid={`onboarding_step_${idx + 1}`}
+                aria-disabled={isLocked}
+                onClick={() => goToStep(idx)}
+                className={`flex items-center gap-2.5 group transition-all min-h-[48px] px-1 ${
+                  isCurrent
+                    ? 'text-[#d4af37] font-semibold cursor-pointer'
+                    : isCompleted
+                    ? 'text-emerald-400 cursor-pointer'
+                    : isLocked
+                    ? 'text-gray-600 cursor-not-allowed opacity-60'
+                    : 'text-gray-400 hover:text-gray-200 cursor-pointer'
+                }`}
+              >
+                <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-mono border transition-all ${
+                  isCurrent
+                    ? 'border-[#d4af37] bg-[#d4af37]/20 text-[#d4af37] shadow-[0_0_10px_rgba(212,175,55,0.4)]'
+                    : isCompleted
+                    ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400'
+                    : isLocked
+                    ? 'border-gray-800 bg-gray-900/80 text-gray-600'
+                    : 'border-gray-700 bg-gray-900/60 text-gray-400 group-hover:border-gray-500'
+                }`}>
+                  {isCompleted ? <Check className="w-3.5 h-3.5" /> : isLocked ? <Lock className="w-3 h-3" /> : idx + 1}
+                </div>
+                <span className="text-xs whitespace-nowrap">{s.title}</span>
+                {idx < STEPS_NAV.length - 1 && (
+                  <div className={`w-8 h-[1px] mx-1 hidden lg:block ${isCompleted ? 'bg-emerald-500/50' : 'bg-gray-800'}`} />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -416,8 +551,42 @@ export default function Onboarding() {
                   </div>
 
                   <button
+                    type="button"
+                    onClick={() => setCharterAcknowledged(prev => !prev)}
+                    data-testid="charter_acknowledge_checkbox"
+                    className={`w-full p-4 rounded-xl border text-left transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                      charterAcknowledged
+                        ? 'border-emerald-500 bg-emerald-950/25'
+                        : 'border-[#d4af37]/40 bg-[#121f18] hover:border-[#d4af37]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                        charterAcknowledged
+                          ? 'bg-emerald-500 border-emerald-500 text-black'
+                          : 'border-[#d4af37]/60'
+                      }`}>
+                        {charterAcknowledged && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                      </div>
+                      <span className="text-xs sm:text-sm text-gray-200 font-medium">
+                        I have read the Golden Minds Africa Fellowship Charter and am ready to complete my accreditation.
+                      </span>
+                    </div>
+                  </button>
+
+                  {!charterAcknowledged && (
+                    <p className="text-xs text-amber-300/90 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Check the box above to unlock Step 2.</span>
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="onboarding_next_0"
                     onClick={nextStep}
-                    className="w-full py-3.5 px-6 bg-gradient-to-r from-[#d4af37] to-amber-600 hover:from-amber-400 hover:to-amber-500 text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(212,175,55,0.25)] hover:scale-[1.01]"
+                    disabled={!isStepValid(0)}
+                    className="w-full min-h-[48px] py-3.5 px-6 bg-gradient-to-r from-[#d4af37] to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(212,175,55,0.25)] hover:scale-[1.01]"
                   >
                     <span>Proceed to Diplomatic Identity</span>
                     <ArrowRight className="w-4 h-4" />
@@ -497,6 +666,9 @@ export default function Onboarding() {
                           onChange={(e) => handleDataChange({ country: e.target.value })}
                           className="w-full px-3.5 py-2.5 bg-[#121f18] border border-[#1f372a] focus:border-[#d4af37] rounded-xl text-white text-sm outline-none transition-all"
                         >
+                          <option value="" className="bg-[#0f1a14] text-gray-400">
+                            Select your country...
+                          </option>
                           {AFRICAN_COUNTRIES.map((c) => (
                             <option key={c.code} value={c.name} className="bg-[#0f1a14] text-white">
                               {c.name} ({c.region})
@@ -507,7 +679,7 @@ export default function Onboarding() {
 
                       <div>
                         <label className="text-xs font-medium text-gray-300 mb-1.5 block">
-                          City / Base Location
+                          City / Base Location <span className="text-[#d4af37]">*</span>
                         </label>
                         <div className="relative">
                           <MapPin className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
@@ -525,7 +697,7 @@ export default function Onboarding() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="text-xs font-medium text-gray-300 mb-1.5 block">
-                          Current Organization / University
+                          Current Organization / University <span className="text-[#d4af37]">*</span>
                         </label>
                         <div className="relative">
                           <Building className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
@@ -553,17 +725,27 @@ export default function Onboarding() {
                     </div>
                   </div>
 
+                  {currentStepError && (
+                    <p className="text-xs text-amber-300/90 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{currentStepError}</span>
+                    </p>
+                  )}
+
                   <div className="flex gap-3 pt-4 border-t border-[#1b3124]">
                     <button
+                      type="button"
                       onClick={prevStep}
-                      className="px-5 py-3 rounded-xl border border-gray-800 hover:border-gray-700 text-gray-400 hover:text-white text-sm transition-colors"
+                      className="min-h-[48px] px-5 py-3 rounded-xl border border-gray-800 hover:border-gray-700 text-gray-400 hover:text-white text-sm transition-colors cursor-pointer"
                     >
                       Back
                     </button>
                     <button
+                      type="button"
+                      data-testid="onboarding_next_1"
                       onClick={nextStep}
-                      disabled={!formData.name.trim()}
-                      className="flex-1 py-3 px-6 bg-[#d4af37] hover:bg-amber-400 disabled:opacity-50 text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(212,175,55,0.2)]"
+                      disabled={!isStepValid(1)}
+                      className="flex-1 min-h-[48px] py-3 px-6 bg-[#d4af37] hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(212,175,55,0.2)] cursor-pointer"
                     >
                       <span>Proceed to Media & Visuals</span>
                       <ArrowRight className="w-4 h-4" />
@@ -696,16 +878,27 @@ export default function Onboarding() {
                     </div>
                   </div>
 
+                  {currentStepError && (
+                    <p className="text-xs text-amber-300/90 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{currentStepError}</span>
+                    </p>
+                  )}
+
                   <div className="flex gap-3 pt-4 border-t border-[#1b3124]">
                     <button
+                      type="button"
                       onClick={prevStep}
-                      className="px-5 py-3 rounded-xl border border-gray-800 hover:border-gray-700 text-gray-400 hover:text-white text-sm transition-colors"
+                      className="min-h-[48px] px-5 py-3 rounded-xl border border-gray-800 hover:border-gray-700 text-gray-400 hover:text-white text-sm transition-colors cursor-pointer"
                     >
                       Back
                     </button>
                     <button
+                      type="button"
+                      data-testid="onboarding_next_2"
                       onClick={nextStep}
-                      className="flex-1 py-3 px-6 bg-[#d4af37] hover:bg-amber-400 text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(212,175,55,0.2)]"
+                      disabled={!isStepValid(2)}
+                      className="flex-1 min-h-[48px] py-3 px-6 bg-[#d4af37] hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(212,175,55,0.2)] cursor-pointer"
                     >
                       <span>Proceed to Strategic Pillars</span>
                       <ArrowRight className="w-4 h-4" />
@@ -783,17 +976,27 @@ export default function Onboarding() {
                     />
                   </div>
 
+                  {currentStepError && (
+                    <p className="text-xs text-amber-300/90 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{currentStepError}</span>
+                    </p>
+                  )}
+
                   <div className="flex gap-3 pt-4 border-t border-[#1b3124]">
                     <button
+                      type="button"
                       onClick={prevStep}
-                      className="px-5 py-3 rounded-xl border border-gray-800 hover:border-gray-700 text-gray-400 hover:text-white text-sm transition-colors"
+                      className="min-h-[48px] px-5 py-3 rounded-xl border border-gray-800 hover:border-gray-700 text-gray-400 hover:text-white text-sm transition-colors cursor-pointer"
                     >
                       Back
                     </button>
                     <button
+                      type="button"
+                      data-testid="onboarding_next_3"
                       onClick={nextStep}
-                      disabled={formData.focusAreas.length === 0}
-                      className="flex-1 py-3 px-6 bg-[#d4af37] hover:bg-amber-400 disabled:opacity-50 text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(212,175,55,0.2)]"
+                      disabled={!isStepValid(3)}
+                      className="flex-1 min-h-[48px] py-3 px-6 bg-[#d4af37] hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(212,175,55,0.2)] cursor-pointer"
                     >
                       <span>Proceed to Leadership Track</span>
                       <ArrowRight className="w-4 h-4" />
@@ -871,16 +1074,27 @@ export default function Onboarding() {
                     />
                   </div>
 
+                  {currentStepError && (
+                    <p className="text-xs text-amber-300/90 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{currentStepError}</span>
+                    </p>
+                  )}
+
                   <div className="flex gap-3 pt-4 border-t border-[#1b3124]">
                     <button
+                      type="button"
                       onClick={prevStep}
-                      className="px-5 py-3 rounded-xl border border-gray-800 hover:border-gray-700 text-gray-400 hover:text-white text-sm transition-colors"
+                      className="min-h-[48px] px-5 py-3 rounded-xl border border-gray-800 hover:border-gray-700 text-gray-400 hover:text-white text-sm transition-colors cursor-pointer"
                     >
                       Back
                     </button>
                     <button
+                      type="button"
+                      data-testid="onboarding_next_4"
                       onClick={nextStep}
-                      className="flex-1 py-3 px-6 bg-[#d4af37] hover:bg-amber-400 text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(212,175,55,0.2)]"
+                      disabled={!isStepValid(4)}
+                      className="flex-1 min-h-[48px] py-3 px-6 bg-[#d4af37] hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#080d0a] font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(212,175,55,0.2)] cursor-pointer"
                     >
                       <span>Proceed to Oath & Launch</span>
                       <ArrowRight className="w-4 h-4" />
@@ -1055,16 +1269,23 @@ export default function Onboarding() {
           {/* LinkedIn-Style Profile Card Preview */}
           <div className="bg-white dark:bg-[#121c17] text-gray-900 dark:text-white rounded-2xl overflow-hidden border border-gray-200 dark:border-[#203a2c] shadow-2xl transition-all">
             {/* Cover Banner */}
-            <div className="relative h-28 sm:h-32 w-full bg-gray-800 overflow-hidden group">
-              <img
-                src={formData.coverImage}
-                alt="Profile Cover"
-                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-              />
+            <div className="relative h-28 sm:h-32 w-full bg-gradient-to-br from-[#12241a] via-[#0c1611] to-[#1a1509] overflow-hidden group">
+              {formData.coverImage ? (
+                <img
+                  src={formData.coverImage}
+                  alt="Profile Cover"
+                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-[11px] font-mono text-gray-500 uppercase tracking-wider">
+                  Cover Banner Preview
+                </div>
+              )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
               <button
-                onClick={() => { setDirection(step < 2 ? 1 : -1); setStep(2); }}
-                className="absolute top-2.5 right-2.5 p-1.5 bg-black/50 hover:bg-black/75 text-white rounded-full backdrop-blur-sm transition-colors text-[10px] flex items-center gap-1 px-2.5 border border-white/20"
+                type="button"
+                onClick={() => goToStep(2)}
+                className="absolute top-2.5 right-2.5 p-1.5 bg-black/50 hover:bg-black/75 text-white rounded-full backdrop-blur-sm transition-colors text-[10px] flex items-center gap-1 px-2.5 border border-white/20 cursor-pointer"
                 title="Change cover photo"
               >
                 <Camera className="w-3 h-3 text-[#d4af37]" />
@@ -1077,12 +1298,16 @@ export default function Onboarding() {
               {/* Overlapping Avatar */}
               <div className="flex items-end justify-between -mt-12 sm:-mt-14 mb-3">
                 <div className="relative group">
-                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 border-white dark:border-[#121c17] bg-[#0c1611] overflow-hidden shadow-xl">
-                    <img
-                      src={formData.avatar}
-                      alt={formData.name || 'Fellow Avatar'}
-                      className="w-full h-full object-cover"
-                    />
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 border-white dark:border-[#121c17] bg-[#0c1611] overflow-hidden shadow-xl flex items-center justify-center">
+                    {formData.avatar ? (
+                      <img
+                        src={formData.avatar}
+                        alt={formData.name || 'Fellow Avatar'}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <User className="w-9 h-9 text-gray-500" />
+                    )}
                   </div>
                   <div className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white dark:border-[#121c17]" title="Active Fellow Status" />
                 </div>
@@ -1098,7 +1323,7 @@ export default function Onboarding() {
               <div>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <h3 className="text-lg font-bold text-gray-900 dark:text-white tracking-tight">
-                    {formData.name || 'Amina Mensah'}
+                    {formData.name || 'Your Name'}
                   </h3>
                   <div className="flex items-center gap-1 text-[11px] font-semibold text-[#d4af37] bg-[#d4af37]/10 px-2 py-0.5 rounded-full">
                     <Shield className="w-3 h-3 fill-[#d4af37]" />
@@ -1107,18 +1332,22 @@ export default function Onboarding() {
                 </div>
 
                 <p className="text-xs text-gray-600 dark:text-gray-300 mt-1 font-medium leading-snug">
-                  {formData.headline || 'Policy & Energy Governance Fellow at Golden Minds Africa'}
+                  {formData.headline || 'Your professional fellowship headline will appear here'}
                 </p>
 
                 <div className="flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400 mt-2 flex-wrap">
                   <span className="flex items-center gap-1">
                     <MapPin className="w-3 h-3 text-[#d4af37]" />
-                    {formData.city ? `${formData.city}, ` : ''}{formData.country}
+                    {[formData.city, formData.country].filter(Boolean).join(', ') || 'Your location'}
                   </span>
                   <span>•</span>
-                  <span className="text-[#d4af37] font-semibold">500+ Fellow Network</span>
-                  <span>•</span>
-                  <span>{formData.organization}</span>
+                  <span className="text-[#d4af37] font-semibold">Fellow Network</span>
+                  {formData.organization && (
+                    <>
+                      <span>•</span>
+                      <span>{formData.organization}</span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1181,19 +1410,19 @@ export default function Onboarding() {
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div>
                 <span className="text-gray-400 block text-[9px] uppercase font-mono">Fellow</span>
-                <span className="font-semibold text-white truncate block">{formData.name || 'Amina Mensah'}</span>
+                <span className="font-semibold text-white truncate block">{formData.name || 'Your Name'}</span>
               </div>
               <div>
                 <span className="text-gray-400 block text-[9px] uppercase font-mono">Operational Tier</span>
-                <span className="font-semibold text-emerald-400 truncate block">{formData.leadershipTrack}</span>
+                <span className="font-semibold text-emerald-400 truncate block">{formData.leadershipTrack || 'Not selected yet'}</span>
               </div>
               <div>
                 <span className="text-gray-400 block text-[9px] uppercase font-mono">Jurisdiction</span>
-                <span className="font-semibold text-white block">{formData.country}</span>
+                <span className="font-semibold text-white block">{formData.country || 'Not selected yet'}</span>
               </div>
               <div>
                 <span className="text-gray-400 block text-[9px] uppercase font-mono">Status</span>
-                <span className="font-semibold text-[#d4af37] block">Active Fellow</span>
+                <span className="font-semibold text-[#d4af37] block">Accreditation in Progress</span>
               </div>
             </div>
           </div>

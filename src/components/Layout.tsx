@@ -151,17 +151,25 @@ export default function Layout() {
 
     try {
       if (authMode === 'signup') {
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email: normalizedEmail,
           password,
           options: {
             data: {
-              full_name: name.trim()
+              full_name: name.trim(),
+              onboarding_completed: false,
             }
           }
         });
         if (error) throw error;
-        setAuthSuccess('Registration successful! Check your inbox for a verification email or you are logged in.');
+        if (data?.session) {
+          sessionStorage.removeItem('gma_viewing_website');
+          sessionStorage.setItem('gma_portal_active', 'true');
+          setLandingView('none');
+          navigate('/onboarding', { replace: true });
+          return;
+        }
+        setAuthSuccess('Registration successful! Check your inbox for a verification email to continue to onboarding.');
       } else {
         const { error } = await supabase.auth.signInWithPassword({
           email: normalizedEmail,
@@ -182,6 +190,7 @@ export default function Layout() {
   const handleLogout = async () => {
     try {
       sessionStorage.removeItem('gma_portal_active');
+      sessionStorage.removeItem('gma_viewing_website');
       sessionStorage.removeItem('intended_role');
       await logout();
     } catch (e) {
@@ -194,19 +203,23 @@ export default function Layout() {
   };
 
   useEffect(() => {
-    // Only redirect when user is inside the Fellowship Portal (not viewing the public website)
-    if (landingView !== 'none') return;
+    if (!user || !profile) return;
 
-    if (user && profile) {
-      const intendedRole = sessionStorage.getItem('intended_role');
-      if (intendedRole === 'admin') {
-        sessionStorage.removeItem('intended_role');
-        if (isAdminStaff && location.pathname !== '/admin') {
-          navigate('/admin', { replace: true });
-        }
-      } else if (!isAdminStaff && !profile.onboardingCompleted && location.pathname !== '/onboarding') {
-        navigate('/onboarding', { replace: true });
+    const intendedRole = sessionStorage.getItem('intended_role');
+    if (intendedRole === 'admin') {
+      sessionStorage.removeItem('intended_role');
+      sessionStorage.removeItem('gma_viewing_website');
+      if (isAdminStaff && location.pathname !== '/admin') {
+        navigate('/admin', { replace: true });
       }
+      return;
+    }
+
+    const isExplicitWebsiteView = sessionStorage.getItem('gma_viewing_website') === 'true';
+    if (!isAdminStaff && !profile.onboardingCompleted && !isExplicitWebsiteView && location.pathname !== '/onboarding') {
+      sessionStorage.setItem('gma_portal_active', 'true');
+      if (landingView !== 'none') setLandingView('none');
+      navigate('/onboarding', { replace: true });
     }
   }, [user, profile, isAdminStaff, navigate, location, landingView]);
 
@@ -240,6 +253,7 @@ export default function Layout() {
     return (
       <LandingPage 
         onEnter={() => {
+          sessionStorage.removeItem('gma_viewing_website');
           sessionStorage.setItem('gma_portal_active', 'true');
           setLandingView('none');
         }} 
@@ -293,6 +307,7 @@ export default function Layout() {
 
         <button 
           onClick={() => {
+            sessionStorage.setItem('gma_viewing_website', 'true');
             sessionStorage.removeItem('gma_portal_active');
             setLandingView('main');
             navigate('/', { replace: true });
@@ -795,6 +810,7 @@ export default function Layout() {
             {/* Public Institutional Website Link */}
             <button 
               onClick={() => {
+                sessionStorage.setItem('gma_viewing_website', 'true');
                 sessionStorage.removeItem('gma_portal_active');
                 setLandingView('main');
                 navigate('/', { replace: true });

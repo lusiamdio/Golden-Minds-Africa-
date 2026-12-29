@@ -7,6 +7,7 @@ export interface CustomUser {
   email?: string;
   displayName?: string;
   photoURL?: string;
+  onboardingCompleted?: boolean;
 }
 
 export interface ExperienceItem {
@@ -240,7 +241,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         searchAppearances: supplemental?.searchAppearances ?? 0,
         experiences: Array.isArray(supplemental?.experiences) ? supplemental.experiences : [],
         educations: Array.isArray(supplemental?.educations) ? supplemental.educations : [],
-        onboardingCompleted: supplemental?.onboardingCompleted ?? false,
+        onboardingCompleted: Boolean(currentUser.onboardingCompleted || supplemental?.onboardingCompleted),
       };
 
       setProfile(mergedProfile);
@@ -336,6 +337,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             : safeUpdates.skills;
         }
 
+        if (safeUpdates.onboardingCompleted === true) {
+          try {
+            await withTimeout(
+              supabase.auth.updateUser({ data: { onboarding_completed: true } }),
+              5000,
+              { data: { user: null }, error: null } as any
+            );
+          } catch (metaErr) {
+            console.warn('Onboarding metadata sync warning:', metaErr);
+          }
+        }
+
         if (Object.keys(dbPayload).length > 0) {
           const { error } = await withTimeout(
             supabase
@@ -396,6 +409,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             email: session.user.email,
             displayName: session.user.user_metadata?.full_name || session.user.user_metadata?.name || '',
             photoURL: session.user.user_metadata?.avatar_url || session.user.user_metadata?.picture || '',
+            onboardingCompleted: session.user.user_metadata?.onboarding_completed === true,
           };
           setUser(mappedUser);
           fetchProfile(mappedUser);
@@ -426,6 +440,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           email: session.user.email,
           displayName: session.user.user_metadata?.full_name || session.user.user_metadata?.name || '',
           photoURL: session.user.user_metadata?.avatar_url || session.user.user_metadata?.picture || '',
+          onboardingCompleted: session.user.user_metadata?.onboarding_completed === true,
         };
         setUser(mappedUser);
         await fetchProfile(mappedUser);
@@ -544,7 +559,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       avatar: ext.avatarUrl || supplemental?.avatar || '',
       participation_score: ext.participationScore,
       attendance_streak: ext.attendanceStreak,
-      onboardingCompleted: supplemental?.onboardingCompleted ?? true,
+      onboardingCompleted: supplemental?.onboardingCompleted ?? false,
     });
     setLoading(false);
   }, [getStoredSupplementalProfile]);
